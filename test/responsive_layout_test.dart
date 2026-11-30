@@ -84,6 +84,14 @@ Future<void> pumpApp(WidgetTester tester, Size size, Widget page) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
+  addTearDown(() async {
+    // Flush callback relayout font sistem sebelum binding direset; Flutter
+    // 3.50 menandainya sebagai animasi yang masih berjalan bila tree dibuang
+    // langsung pada akhir test.
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
   await tester.pumpWidget(MaterialApp(builder: ResponsiveShell.builder, home: page));
   await tester.pump(const Duration(milliseconds: 500));
 }

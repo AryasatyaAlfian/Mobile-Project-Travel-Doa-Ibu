@@ -5,11 +5,17 @@ import 'package:mobile_project_doa_ibu/services/travel_api.dart';
 import 'package:mobile_project_doa_ibu/ui/jemaah_services_pages.dart';
 
 class _FakeApi extends TravelApi {
-  _FakeApi({this.profile = const {}, this.documents = const [], this.groups = const []});
+  _FakeApi({
+    this.profile = const {},
+    this.documents = const [],
+    this.groups = const [],
+    this.adminGroups = const [],
+  });
 
   final Map<String, dynamic> profile;
   final List<Map<String, dynamic>> documents;
   final List<Map<String, dynamic>> groups;
+  final List<Map<String, dynamic>> adminGroups;
 
   @override
   Future<Map<String, dynamic>> getProfile() async => profile;
@@ -22,6 +28,9 @@ class _FakeApi extends TravelApi {
 
   @override
   Future<List<Map<String, dynamic>>> getDepartures({String? month}) async => groups;
+
+  @override
+  Future<List<Map<String, dynamic>>> getAdminDepartureGroups({String? month, int? packageId}) async => adminGroups;
 
   @override
   Future<List<Map<String, dynamic>>> getMuthawwifJemaah({String? query, int? departureGroupId}) async => const [];
@@ -97,11 +106,13 @@ void main() {
   });
 
   testWidgets('Riwayat Keberangkatan menampilkan grup dan anggota', (tester) async {
+    final now = DateTime.now();
+    final month = '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
     final groups = [
       {
         'id': 1,
         'name': 'Rombongan A',
-        'departure_date': '2026-11-07',
+        'departure_date': '$month-07',
         'package': {'id': 1, 'name': 'Paket Umrah 15 Hari'},
         'members': [
           {'id': 3, 'name': 'Zara Anselma', 'visa_status': 'processing', 'visa_label': 'Sedang diproses'},
@@ -118,20 +129,34 @@ void main() {
     expect(find.text('Sedang diproses'), findsOneWidget);
   });
 
-  testWidgets('Kelola Jemaah menampilkan daftar grup', (tester) async {
+  testWidgets('Kelola Jemaah admin menampilkan semua grup dari endpoint admin', (tester) async {
+    // Regresi: halaman sebelumnya memakai /departures?month=<bulan berjalan>,
+    // sehingga Rombongan A (November) hilang dan hanya Rombongan B tampil.
     final groups = [
       {
         'id': 1,
         'name': 'Rombongan A',
         'departure_date': '2026-11-07',
-        'members': [
-          {'id': 4, 'name': 'Nadia Putri', 'visa_status': 'not_started'},
-        ],
-      }
+        'members_count': 1,
+        'package': {'id': 1, 'name': 'Paket Umrah 15 Hari'},
+      },
+      {
+        'id': 2,
+        'name': 'Rombongan B',
+        'departure_date': '2026-12-15',
+        'members_count': 1,
+        'package': {'id': 1, 'name': 'Paket Umrah 15 Hari'},
+      },
     ];
-    await tester.pumpWidget(MaterialApp(home: GroupManagementPage(api: _FakeApi(groups: groups), isAdmin: true)));
+    await tester.pumpWidget(MaterialApp(
+      home: GroupManagementPage(
+        api: _FakeApi(groups: const [], adminGroups: groups),
+        isAdmin: true,
+      ),
+    ));
     await tester.pumpAndSettle();
     expect(find.text('Rombongan A'), findsOneWidget);
-    expect(find.textContaining('1 jemaah'), findsOneWidget);
+    expect(find.text('Rombongan B'), findsOneWidget);
+    expect(find.textContaining('1 jemaah'), findsNWidgets(2));
   });
 }

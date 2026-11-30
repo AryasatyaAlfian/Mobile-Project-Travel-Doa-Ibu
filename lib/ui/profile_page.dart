@@ -106,6 +106,10 @@ class _ProfilePageState extends State<ProfilePage> {
         : (isRoleAdmin ? 'raina@gmail.com' : (isRoleMuthawwif ? 'felix@traveldoaibu.test' : 'jemaah@traveldoaibu.com'));
     final topPadding = MediaQuery.of(context).padding.top;
     final headerHeight = topPadding + 115.0;
+    // Konten harus berhenti di atas floating nav (57 px) + jarak 17 px +
+    // gesture/system inset. Sebelumnya nilai 100 px tetap sehingga item
+    // terakhir ("Visa") tertutup navbar pada layar 402x874.
+    final bottomPadding = 57.0 + 17.0 + MediaQuery.viewPaddingOf(context).bottom + 20.0;
 
     return Scaffold(
       backgroundColor: _bg,
@@ -137,7 +141,7 @@ class _ProfilePageState extends State<ProfilePage> {
               color: _ink,
               child: SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.only(bottom: 100),
+                padding: EdgeInsets.only(bottom: bottomPadding),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

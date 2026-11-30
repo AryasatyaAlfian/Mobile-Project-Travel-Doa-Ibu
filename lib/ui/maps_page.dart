@@ -8,6 +8,33 @@ import 'maps_my_location_sheet.dart';
 import 'maps_track_muthawwif_view.dart';
 import 'widgets/maps_canvas_view.dart';
 
+/// Label penugasan jemaah yang jujur membedakan tiga keadaan:
+/// tidak punya grup, punya grup tetapi belum ada muthawwif, dan lengkap.
+///
+/// Nadia (tracker `group: Rombongan A`, tanpa muthawwif) tidak boleh lagi
+/// dilabeli "Belum ada penugasan" karena itu menyiratkan tidak punya grup.
+String assignmentLabelFor({
+  required TrackerStatus? status,
+  required String groupId,
+  required String muthawwifName,
+}) {
+  switch (status) {
+    case TrackerStatus.unauthorized:
+      return 'Tidak punya akses';
+    case TrackerStatus.network:
+    case TrackerStatus.server:
+      return 'Gagal memuat';
+    case TrackerStatus.empty:
+      return 'Belum ada grup';
+    case TrackerStatus.ok:
+    case null:
+      break;
+  }
+  if (groupId.isEmpty) return 'Belum ada grup';
+  if (muthawwifName.isEmpty) return '$groupId · belum ada muthawwif';
+  return groupId;
+}
+
 class MapsPage extends StatefulWidget {
   final TravelApi? api;
   final VoidCallback? onBackToHome;
@@ -208,21 +235,11 @@ class _MapsPageState extends State<MapsPage> {
     await _loadTracker();
   }
 
-  String get _assignmentLabel {
-    switch (_trackerStatus) {
-      case TrackerStatus.unauthorized:
-        return 'Tidak punya akses';
-      case TrackerStatus.network:
-      case TrackerStatus.server:
-        return 'Gagal memuat';
-      case TrackerStatus.empty:
-        return 'Belum ada penugasan';
-      case TrackerStatus.ok:
-      case null:
-        break;
-    }
-    return _groupId.isNotEmpty ? _groupId : 'Belum ada penugasan';
-  }
+  String get _assignmentLabel => assignmentLabelFor(
+        status: _trackerStatus,
+        groupId: _groupId,
+        muthawwifName: _muthawwifName,
+      );
 
   void _triggerSos() {
     if (!_hasLocation) {
@@ -911,61 +928,71 @@ class _MapsPageState extends State<MapsPage> {
     return Row(
       children: [
         // Chip Profil Jemaah
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(30),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x1A000000),
-                blurRadius: 12,
-                offset: Offset(0, 4),
-              ),
-            ],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const CircleAvatar(
-                radius: 18,
-                backgroundColor: Color(0xFFF1F5F9),
-                child: Icon(Icons.person, color: Color(0xFF64748B), size: 20),
-              ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Hi, $_userName',
-                    style: GoogleFonts.poppins(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: _ink,
-                    ),
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
+        Flexible(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(30),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x1A000000),
+                  blurRadius: 12,
+                  offset: Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircleAvatar(
+                  radius: 18,
+                  backgroundColor: Color(0xFFF1F5F9),
+                  child: Icon(Icons.person, color: Color(0xFF64748B), size: 20),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _assignmentLabel,
+                        'Hi, $_userName',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.poppins(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                          color: _muted,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: _ink,
                         ),
                       ),
-                      const Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        size: 14,
-                        color: _muted,
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              _assignmentLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.poppins(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: _muted,
+                              ),
+                            ),
+                          ),
+                          const Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 14,
+                            color: _muted,
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
-              ),
-              const SizedBox(width: 4),
-            ],
+                ),
+                const SizedBox(width: 4),
+              ],
+            ),
           ),
         ),
         const Spacer(),
@@ -1030,7 +1057,7 @@ class _MapsPageState extends State<MapsPage> {
             const Key('tracker-state-empty'),
             Icons.groups_outlined,
             _muted,
-            'Belum ada penugasan',
+            'Belum ada grup',
             'Akun ini belum terhubung ke rombongan mana pun.',
           ),
           TrackerStatus.ok || null => (

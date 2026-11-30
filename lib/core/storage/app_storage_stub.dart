@@ -1,6 +1,6 @@
 import 'app_storage.dart';
 
-class StubStorage implements AppStorage {
+class StubStorage extends AppStorage {
   final Map<String, String> _memory = {};
 
   @override

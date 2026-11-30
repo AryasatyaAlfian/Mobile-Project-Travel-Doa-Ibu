@@ -6,6 +6,7 @@ import 'core/api_config.dart';
 import 'core/app_colors.dart';
 import 'core/app_theme.dart';
 import 'core/breakpoints.dart';
+import 'core/storage/app_storage.dart';
 import 'models/models.dart';
 import 'services/travel_api.dart';
 import 'ui/admin_shell_page.dart';
@@ -19,7 +20,15 @@ import 'ui/ticket_page.dart';
 import 'ui/widgets/responsive_shell.dart';
 import 'ui/widgets/skeleton_view.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // Muat token & profil yang tersimpan sebelum widget pertama dibangun, agar
+  // sesi langsung dipulihkan setelah proses aplikasi dibunuh OS.
+  try {
+    await AppStorage.instance.init();
+  } catch (_) {
+    // Penyimpanan lokal gagal dimuat: aplikasi tetap bisa dibuka dan login.
+  }
   runApp(const MyApp());
 }
 

@@ -126,7 +126,7 @@ class TravelApi {
       'category': category,
       'q': search,
       if (featured == true) 'featured': 1,
-      if (perPage != null) 'per_page': perPage,
+      'per_page': ?perPage,
       'page': page,
     });
     return Paginated.fromJson(json, TravelPackage.fromJson);
@@ -221,6 +221,7 @@ class TravelApi {
     client.token = json['token'] as String;
     final user = AppUser.fromJson(json['user'] as Map<String, dynamic>);
     currentUser = user;
+    await AppStorage.instance.flush();
     return user;
   }
 
@@ -246,6 +247,7 @@ class TravelApi {
     }
     client.token = token;
     currentUser = user;
+    await AppStorage.instance.flush();
     return user;
   }
 
@@ -267,6 +269,7 @@ class TravelApi {
     client.token = json['token'] as String;
     final user = AppUser.fromJson(json['user'] as Map<String, dynamic>);
     currentUser = user;
+    await AppStorage.instance.flush();
     return user;
   }
 

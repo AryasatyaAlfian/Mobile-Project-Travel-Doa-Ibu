@@ -115,7 +115,7 @@ void main() {
       expect(find.byKey(const Key('tracker-retry')), findsOneWidget);
     });
 
-    testWidgets('200 tanpa grup/anggota menampilkan "Belum ada penugasan"', (
+    testWidgets('200 tanpa grup/anggota menampilkan "Belum ada grup"', (
       tester,
     ) async {
       final api = _buildApi(
@@ -134,7 +134,7 @@ void main() {
       expect(
         find.descendant(
           of: banner,
-          matching: find.text('Belum ada penugasan'),
+          matching: find.text('Belum ada grup'),
         ),
         findsOneWidget,
       );
@@ -150,7 +150,7 @@ void main() {
       await _pumpMaps(tester, api);
 
       expect(find.text('Hi, Zara'), findsOneWidget);
-      expect(find.text('AGR8598'), findsOneWidget);
+      expect(find.textContaining('AGR8598'), findsOneWidget);
       expect(find.byKey(const Key('tracker-state-unauthorized')), findsNothing);
       expect(find.byKey(const Key('tracker-state-error')), findsNothing);
       expect(find.byKey(const Key('tracker-state-empty')), findsNothing);
@@ -179,7 +179,7 @@ void main() {
       expect(calls, 2);
       expect(find.byKey(const Key('tracker-state-error')), findsNothing);
       expect(find.byKey(const Key('tracker-retry')), findsNothing);
-      expect(find.text('AGR8598'), findsOneWidget);
+      expect(find.textContaining('AGR8598'), findsOneWidget);
     });
   });
 }

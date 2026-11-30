@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile_project_doa_ibu/core/api_client.dart';
@@ -12,7 +13,6 @@ import 'package:mobile_project_doa_ibu/services/travel_api.dart';
 import 'package:mobile_project_doa_ibu/ui/login_page.dart';
 import 'package:mobile_project_doa_ibu/ui/initial_landing_page.dart';
 import 'package:mobile_project_doa_ibu/ui/register_page.dart';
-import 'support/test_fonts.dart';
 
 class TestGoogleAuth implements GoogleAuthService {
   int calls = 0;
@@ -52,9 +52,15 @@ Future<void> openAuthPage(WidgetTester tester, Widget page) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  // Font lokal tanpa jaringan; aman kalau artefak font SDK tidak tersedia.
-  setUpAll(installTestFonts);
-  tearDownAll(uninstallTestFonts);
+  // Jangan pasang font kustom: memuat font memicu notifikasi "fontsChange"
+  // yang pada Flutter 3.50 dapat tertinggal sebagai callback setelah tree
+  // dibuang. Test ini tidak menguji metrik font, cukup fallback sistem.
+  setUpAll(() {
+    GoogleFonts.config.allowRuntimeFetching = false;
+  });
+  tearDownAll(() {
+    GoogleFonts.config.allowRuntimeFetching = true;
+  });
   setUp(() {
     AppStorage.instance.clear();
     TravelApi.currentUser = null;
@@ -77,6 +83,10 @@ void main() {
         onAuthenticated: () => authenticated++,
       )));
       await tester.pumpAndSettle();
+      // Beri kesempatan pesan platform "fontsChange" terkirim, lalu jalankan
+      // frame agar callback relayout font tidak tertinggal saat tree dibuang.
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
       await tester.tap(find.text('Daftar'));
       await tester.pumpAndSettle();
       final register = tester.widget<RegisterPage>(find.byType(RegisterPage));
@@ -84,6 +94,12 @@ void main() {
       register.onGoogleSignInSuccess!();
       expect(authenticated, 1);
       expect(tester.takeException(), isNull);
+      // Flush transient callbacks (system-font relayout) sebelum tree dibuang,
+      // supaya Flutter 3.50 tidak melaporkan animasi yang masih berjalan.
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await tester.pump();
     },
   );
 

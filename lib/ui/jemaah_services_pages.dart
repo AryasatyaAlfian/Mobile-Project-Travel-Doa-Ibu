@@ -640,19 +640,22 @@ class _DocumentsPageState extends State<DocumentsPage> {
                       Container(
                         margin: const EdgeInsets.only(bottom: 10),
                         decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: _line)),
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                          leading: CircleAvatar(
-                            backgroundColor: _bg,
-                            child: Icon(document['is_image'] == true ? Icons.image_outlined : Icons.picture_as_pdf_outlined, color: _ink),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                            leading: CircleAvatar(
+                              backgroundColor: _bg,
+                              child: Icon(document['is_image'] == true ? Icons.image_outlined : Icons.picture_as_pdf_outlined, color: _ink),
+                            ),
+                            title: Text(_text(document['original_name'] ?? document['file_name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w600)),
+                            subtitle: Text(
+                              '${documentTypeLabels[_text(document['document_type'])] ?? 'Dokumen'} • ${((document['size'] as num?) ?? 0) ~/ 1024} KB • ${_date(document['uploaded_at'])}',
+                              style: GoogleFonts.poppins(fontSize: 11, color: _muted),
+                            ),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => _open(document),
                           ),
-                          title: Text(_text(document['original_name'] ?? document['file_name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w600)),
-                          subtitle: Text(
-                            '${documentTypeLabels[_text(document['document_type'])] ?? 'Dokumen'} • ${((document['size'] as num?) ?? 0) ~/ 1024} KB • ${_date(document['uploaded_at'])}',
-                            style: GoogleFonts.poppins(fontSize: 11, color: _muted),
-                          ),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => _open(document),
                         ),
                       ),
                   const SizedBox(height: 8),
@@ -761,12 +764,15 @@ class _DepartureHistoryPageState extends State<DepartureHistoryPage> {
                                     Align(alignment: Alignment.centerLeft, child: Text('Belum ada jemaah pada grup ini.', style: GoogleFonts.poppins(fontSize: 12, color: _muted)))
                                   else
                                     for (final member in members)
-                                      ListTile(
-                                        dense: true,
-                                        contentPadding: EdgeInsets.zero,
-                                        leading: const Icon(Icons.person_outline, size: 20),
-                                        title: Text(_text(member['name']), style: GoogleFonts.poppins(fontSize: 12.5)),
-                                        subtitle: Text(visaLabel(_text(member['visa_status'])), style: GoogleFonts.poppins(fontSize: 11, color: visaColor(_text(member['visa_status'])))),
+                                      Material(
+                                        color: Colors.transparent,
+                                        child: ListTile(
+                                          dense: true,
+                                          contentPadding: EdgeInsets.zero,
+                                          leading: const Icon(Icons.person_outline, size: 20),
+                                          title: Text(_text(member['name']), style: GoogleFonts.poppins(fontSize: 12.5)),
+                                          subtitle: Text(visaLabel(_text(member['visa_status'])), style: GoogleFonts.poppins(fontSize: 11, color: visaColor(_text(member['visa_status'])))),
+                                        ),
                                       ),
                                 ],
                               ),
@@ -800,11 +806,19 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final now = DateTime.now();
-    final month = '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
-    var groups = await widget.api.getDepartures(month: month);
-    if (groups.isEmpty) {
-      groups = await widget.api.getDepartures();
+    List<Map<String, dynamic>> groups;
+    if (widget.isAdmin) {
+      // Sumber yang sama dengan dashboard admin: tanpa filter bulan, supaya
+      // "Kelola Jemaah per Grup" tidak hanya menampilkan grup bulan berjalan
+      // (Rombongan A sudah berangkat November, Rombongan B Desember).
+      groups = await widget.api.getAdminDepartureGroups();
+    } else {
+      final now = DateTime.now();
+      final month = '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
+      groups = await widget.api.getDepartures(month: month);
+      if (groups.isEmpty) {
+        groups = await widget.api.getDepartures();
+      }
     }
     if (!mounted) return;
     setState(() {
@@ -814,8 +828,30 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
   }
 
   Future<void> _openGroup(Map<String, dynamic> group) async {
-    final id = group['id'] as int?;
-    final members = (group['members'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+    final id = (group['id'] as num?)?.toInt();
+    final declaredCount = (group['members_count'] as num?)?.toInt() ?? 0;
+    var members = (group['members'] as List?)?.cast<Map<String, dynamic>>() ?? const <Map<String, dynamic>>[];
+
+    // Respons /admin/departure-groups hanya membawa members_count. Ambil
+    // daftar anggota dari endpoint jemaah saat grup dibuka agar jumlah dan
+    // isi daftar tidak saling bertentangan.
+    if (widget.isAdmin && members.isEmpty && id != null && declaredCount > 0) {
+      final raw = await widget.api.getMuthawwifJemaah(departureGroupId: id);
+      members = raw.map((member) {
+        final profile = member['profile'] as Map<String, dynamic>?;
+        final identity = member['identity'] as Map<String, dynamic>?;
+        return <String, dynamic>{
+          ...member,
+          'id': member['id'] ?? identity?['id'],
+          'name': member['name'] ?? identity?['name'] ?? 'Jemaah',
+          'visa_status': member['visa_status'] ?? profile?['visa_status'] ?? '',
+        };
+      }).toList();
+    }
+    if (!mounted) return;
+
+    final memberCount = members.isNotEmpty ? members.length : declaredCount;
+    final membersUnavailable = members.isEmpty && declaredCount > 0;
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: _bg,
@@ -829,7 +865,7 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
           padding: const EdgeInsets.all(16),
           children: [
             Text(_text(group['name']), style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.w700)),
-            Text('${_date(group['departure_date'])} • ${members.length} jemaah', style: GoogleFonts.poppins(fontSize: 12, color: _muted)),
+            Text('${_date(group['departure_date'])} • $memberCount jemaah', style: GoogleFonts.poppins(fontSize: 12, color: _muted)),
             const SizedBox(height: 12),
             FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: _ink, foregroundColor: Colors.white),
@@ -841,7 +877,9 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
               label: const Text('Buka Tracker Grup'),
             ),
             const SizedBox(height: 8),
-            if (members.isEmpty)
+            if (membersUnavailable)
+              const _StateView(icon: Icons.cloud_off_outlined, title: 'Daftar anggota belum dimuat', message: 'Jumlah jemaah tercatat, tetapi daftar anggota gagal dimuat. Coba buka ulang grup.')
+            else if (members.isEmpty)
               const _StateView(icon: Icons.group_off_outlined, title: 'Belum ada anggota', message: 'Grup ini belum memiliki jemaah.')
             else
               for (final member in members)
@@ -879,7 +917,9 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
                       itemCount: _groups.length,
                       itemBuilder: (context, index) {
                         final group = _groups[index];
-                        final count = (group['members'] as List?)?.length ?? group['members_count'] ?? 0;
+                        final count = (group['members_count'] as num?)?.toInt() ??
+                            (group['members'] as List?)?.length ??
+                            0;
                         return Card(
                           color: Colors.white,
                           elevation: 0,
