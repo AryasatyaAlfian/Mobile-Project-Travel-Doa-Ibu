@@ -444,8 +444,8 @@ class _VisaDeparturePageState extends State<VisaDeparturePage> {
               children: [
                 _InfoRow('Nomor visa', _text(profile['visa_number'])),
                 _InfoRow('Masa berlaku', _date(profile['visa_expiry'])),
-                _InfoRow('Paspor', _text(profile['passport_number'])),
-                _InfoRow('Masa paspor', _date(profile['passport_expiry'])),
+                // Nomor & masa paspor tidak ditampilkan ke role jemaah;
+                // hanya admin yang berwenang (lihat FIX_NOTES).
               ],
             ),
             _InfoCard(title: 'Jadwal Keberangkatan', children: [

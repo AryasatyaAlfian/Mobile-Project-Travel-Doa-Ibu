@@ -13,10 +13,10 @@ class MapsCanvasView extends StatefulWidget {
   final VoidCallback? onCheckIn;
   final VoidCallback? onRecenter;
   final VoidCallback? onTapMuthawwif;
-  final double userLat;
-  final double userLng;
-  final double muthawwifLat;
-  final double muthawwifLng;
+  final double? userLat;
+  final double? userLng;
+  final double? muthawwifLat;
+  final double? muthawwifLng;
   final List<Map<String, dynamic>> peerMembers;
   final void Function(Map<String, dynamic> peer)? onTapPeer;
 
@@ -27,10 +27,10 @@ class MapsCanvasView extends StatefulWidget {
     this.onCheckIn,
     this.onRecenter,
     this.onTapMuthawwif,
-    this.userLat = 21.4189,
-    this.userLng = 39.8246,
-    this.muthawwifLat = 21.4208,
-    this.muthawwifLng = 39.8258,
+    this.userLat,
+    this.userLng,
+    this.muthawwifLat,
+    this.muthawwifLng,
     this.peerMembers = const [],
     this.onTapPeer,
   });
@@ -52,13 +52,53 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
   // Ka'bah Koordinat Resmi Masjidil Haram
   static const _kabahCoord = LatLng(21.4225, 39.8262);
 
-  LatLng get _userCoord => LatLng(widget.userLat, widget.userLng);
-  LatLng get _muthawwifCoord => LatLng(widget.muthawwifLat, widget.muthawwifLng);
+  LatLng? get _userCoord {
+    final lat = widget.userLat;
+    final lon = widget.userLng;
+    if (lat == null || lon == null) return null;
+    if (!lat.isFinite || !lon.isFinite) return null;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    return LatLng(lat, lon);
+  }
 
-  LatLng get _midpointCoord => LatLng(
-        (widget.userLat + widget.muthawwifLat) / 2,
-        (widget.userLng + widget.muthawwifLng) / 2,
+  LatLng? get _muthawwifCoord {
+    final lat = widget.muthawwifLat;
+    final lon = widget.muthawwifLng;
+    if (lat == null || lon == null) return null;
+    if (!lat.isFinite || !lon.isFinite) return null;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    return LatLng(lat, lon);
+  }
+
+  LatLng? get _midpointCoord {
+    final user = _userCoord;
+    final muthawwif = _muthawwifCoord;
+    if (user != null && muthawwif != null) {
+      return LatLng(
+        (user.latitude + muthawwif.latitude) / 2,
+        (user.longitude + muthawwif.longitude) / 2,
       );
+    }
+    return user ?? muthawwif;
+  }
+
+  /// Jarak garis lurus antara jemaah dan muthawwif, hanya bila kedua titik
+  /// berasal dari data nyata. Tidak ada nilai jarak contoh.
+  double? get _distanceKm {
+    final user = _userCoord;
+    final muthawwif = _muthawwifCoord;
+    if (user == null || muthawwif == null) return null;
+    const earthRadiusKm = 6371.0;
+    final dLat = (muthawwif.latitude - user.latitude) * math.pi / 180.0;
+    final dLon = (muthawwif.longitude - user.longitude) * math.pi / 180.0;
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(user.latitude * math.pi / 180.0) *
+            math.cos(muthawwif.latitude * math.pi / 180.0) *
+            math.sin(dLon / 2) *
+            math.sin(dLon / 2);
+    final c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+    return earthRadiusKm * c;
+  }
 
   @override
   void initState() {
@@ -80,7 +120,9 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
         !identical(oldWidget.peerMembers, widget.peerMembers)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        final points = <LatLng>[_userCoord];
+        final points = <LatLng>[];
+        final user = _userCoord;
+        if (user != null) points.add(user);
         for (final peer in widget.peerMembers) {
           final loc = peer['last_location'];
           if (loc is Map && loc['latitude'] != null && loc['longitude'] != null) {
@@ -90,6 +132,7 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
             ));
           }
         }
+        if (points.isEmpty) return;
         final lat = points.map((p) => p.latitude).reduce((a, b) => a + b) / points.length;
         final lng = points.map((p) => p.longitude).reduce((a, b) => a + b) / points.length;
         try {
@@ -124,7 +167,14 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
   }
 
   void _recenter() {
-    _mapController.move(_userCoord, 16.5);
+    final user = _userCoord;
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Lokasi belum tersedia.')),
+      );
+      return;
+    }
+    _mapController.move(user, 16.5);
     widget.onRecenter?.call();
   }
 
@@ -154,7 +204,9 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
         FlutterMap(
           mapController: _mapController,
           options: MapOptions(
-            initialCenter: widget.showMuthawwif ? _midpointCoord : _userCoord,
+            initialCenter: widget.showMuthawwif
+                ? (_midpointCoord ?? _kabahCoord)
+                : (_userCoord ?? _kabahCoord),
             initialZoom: widget.showMuthawwif ? 16.0 : 16.5,
             minZoom: 4.0,
             maxZoom: 19.0,
@@ -175,11 +227,11 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
             ),
 
             // Polyline Rute Lacak Mutawwif (Putus-putus Biru)
-            if (widget.showMuthawwif)
+            if (widget.showMuthawwif && _userCoord != null && _muthawwifCoord != null)
               PolylineLayer(
                 polylines: [
                   Polyline(
-                    points: [_userCoord, _muthawwifCoord],
+                    points: [_userCoord!, _muthawwifCoord!],
                     strokeWidth: 3.5,
                     color: const Color(0xFF3B82F6),
                     pattern: StrokePattern.dashed(segments: const [8, 5]),
@@ -285,10 +337,10 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
                   ),
                 ),
 
-                // Marker Mutawwif (Ust. Ahmad Fauzi)
-                if (widget.showMuthawwif)
+                // Marker Mutawwif (hanya bila koordinat payload tersedia)
+                if (widget.showMuthawwif && _muthawwifCoord != null)
                   Marker(
-                    point: _muthawwifCoord,
+                    point: _muthawwifCoord!,
                     width: 120,
                     height: 95,
                     child: GestureDetector(
@@ -354,10 +406,11 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
                     ),
                   ),
 
-                // Badge Jarak Mengambang di Titik Tengah Rute (1,2 km)
-                if (widget.showMuthawwif)
+                // Badge Jarak Mengambang di Titik Tengah Rute (jarak dihitung
+                // dari koordinat payload, bukan angka contoh).
+                if (_midpointCoord != null && _distanceKm != null)
                   Marker(
-                    point: _midpointCoord,
+                    point: _midpointCoord!,
                     width: 110,
                     height: 36,
                     child: Container(
@@ -381,7 +434,7 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
                           const Icon(Icons.directions_walk_rounded, color: Color(0xFF3B82F6), size: 16),
                           const SizedBox(width: 4),
                           Text(
-                            '1,2 km',
+                            '${_distanceKm!.toStringAsFixed(1).replaceAll('.', ',')} km',
                             style: GoogleFonts.poppins(
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
@@ -393,9 +446,10 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
                     ),
                   ),
 
-                // Marker Posisi User (Jemaah)
-                Marker(
-                  point: _userCoord,
+                // Marker Posisi User (Jemaah) — hanya dari payload
+                if (_userCoord != null)
+                  Marker(
+                    point: _userCoord!,
                   width: 150,
                   height: 150,
                   child: AnimatedBuilder(

@@ -134,18 +134,22 @@ class _AdminMuthawwifSheetState extends State<AdminMuthawwifSheet> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        Container(
-                          width: 6,
-                          height: 6,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF4CAF50),
-                            shape: BoxShape.circle,
+                        if (group.centerLatitude != null && group.centerLongitude != null) ...[
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF4CAF50),
+                              shape: BoxShape.circle,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 4),
+                          const SizedBox(width: 4),
+                        ],
                         Expanded(
                           child: Text(
-                            'Live · Gerbang King Abdul Aziz',
+                            group.centerLatitude != null && group.centerLongitude != null
+                                ? 'Live · koordinat terbaru'
+                                : 'Lokasi belum tersedia',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.poppins(

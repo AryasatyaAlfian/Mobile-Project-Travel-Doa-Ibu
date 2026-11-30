@@ -489,10 +489,15 @@ class TravelApi {
     } else {
       data = json;
     }
-    final hasGroup = data['group'] is Map;
+    final rawGroup = data['group'];
+    final groupId = rawGroup is Map ? rawGroup['id'] : null;
+    final hasGroup = groupId != null;
     final members = data['members'];
     final hasMembers = members is List && members.isNotEmpty;
-    if (!hasGroup && !hasMembers) return TrackerResult.empty(data);
+    // Kontrak nyata: akun tanpa grup mengirim `group: {id: null, name: null}`
+    // dan `members: []`. Bentuk objek group saja tidak cukup — id harus ada.
+    // Empty bila group.id null ATAU daftar anggota kosong.
+    if (!hasGroup || !hasMembers) return TrackerResult.empty(data);
     return TrackerResult.ok(data);
   }
 

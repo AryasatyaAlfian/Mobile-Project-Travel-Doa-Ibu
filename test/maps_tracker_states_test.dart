@@ -14,7 +14,7 @@ const _validTrackerBody = {
   'status': 'success',
   'data': {
     'identity': {'name': 'Zara Anselma'},
-    'group': {'code': 'AGR8598', 'name': 'Rombongan A'},
+    'group': {'id': 1, 'code': 'AGR8598', 'name': 'Rombongan A'},
     'members': [
       {'identity': {'name': 'Budi'}},
     ],
@@ -139,6 +139,34 @@ void main() {
         findsOneWidget,
       );
       expect(find.byKey(const Key('tracker-retry')), findsNothing);
+      expect(find.byKey(const Key('tracker-state-error')), findsNothing);
+    });
+
+    testWidgets('200 group id null + members kosong menampilkan "Belum ada grup"', (
+      tester,
+    ) async {
+      final api = _buildApi(
+        (_) async => _json({
+          'status': 'success',
+          'data': {
+            'identity': {'name': 'Bell Cone'},
+            'group': {'id': null, 'name': null},
+            'members': <Object>[],
+          },
+        }, 200),
+      );
+
+      await _pumpMaps(tester, api);
+
+      final banner = find.byKey(const Key('tracker-state-empty'));
+      expect(banner, findsOneWidget);
+      expect(
+        find.descendant(
+          of: banner,
+          matching: find.text('Belum ada grup'),
+        ),
+        findsOneWidget,
+      );
       expect(find.byKey(const Key('tracker-state-error')), findsNothing);
     });
 

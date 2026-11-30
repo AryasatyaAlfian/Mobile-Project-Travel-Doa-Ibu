@@ -263,7 +263,7 @@ class AdminTrackingMember {
       phone: (identity['phone'] as String?) ?? (json['phone'] as String?),
       latitude: lat ?? (json['latitude'] != null ? (json['latitude'] as num).toDouble() : null),
       longitude: lon ?? (json['longitude'] != null ? (json['longitude'] as num).toDouble() : null),
-      locationText: (json['location_text'] as String?) ?? (lat != null ? 'Sekitar Masjidil Haram' : 'Lokasi belum diperbarui'),
+      locationText: (json['location_text'] as String?) ?? (lat != null ? 'Lokasi terbaru diterima' : 'Lokasi belum diperbarui'),
       updatedAt: updated,
       hasActiveSos: isSos,
       distanceToMuthawwifMeters: dist ?? (json['distance_meters'] as num?)?.toDouble(),
@@ -313,9 +313,10 @@ class AdminDepartureGroupTrack {
     return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
   }
 
-  /// Koordinat tengah cluster (mengutamakan posisi muthawwif atau titik Ka'bah/Masjidil Haram default).
-  double get centerLatitude => muthawwifLat ?? 21.4225;
-  double get centerLongitude => muthawwifLon ?? 39.8262;
+  /// Koordinat tengah cluster: hanya posisi muthawwif dari payload.
+  /// Tidak ada fallback ke titik Ka'bah — pemanggil wajib menangani null.
+  double? get centerLatitude => muthawwifLat;
+  double? get centerLongitude => muthawwifLon;
 
   AdminDepartureGroupTrack copyWithMembers({
     required List<AdminTrackingMember> members,

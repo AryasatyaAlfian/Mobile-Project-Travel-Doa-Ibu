@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../core/coordinates.dart';
 import '../../models/admin_tracking_models.dart';
 import '../../services/travel_api.dart';
 import '../widgets/admin_jemaah_detail_sheet.dart';
@@ -118,8 +119,13 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
         final trackerData = await widget.api.getDepartureGroupTracker(id);
         final rawMembers = (trackerData['members'] as List?)?.cast<Map<String, dynamic>>() ?? [];
 
-        final double centerLat = _makkahCenter.latitude + 0.0006;
-        final double centerLon = _makkahCenter.longitude - 0.0006;
+        // Posisi muthawwif hanya dari payload tracker miliknya sendiri.
+        final selfTracker = await widget.api.getTracker();
+        final selfLocation = GeoCoordinate.fromJson(
+          (selfTracker.data['last_location'] as Map?)?.cast<String, dynamic>(),
+        );
+        final double? centerLat = selfLocation?.latitude;
+        final double? centerLon = selfLocation?.longitude;
 
         final members = rawMembers.map((m) {
           final memId = (m['identity']?['id'] as num?)?.toInt();
@@ -236,7 +242,7 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Membuka petunjuk arah navigasi (${lat?.toStringAsFixed(4)}, ${lon?.toStringAsFixed(4)})...'),
+        content: Text('Membuka petunjuk arah navigasi (${formatCoordinate(lat, lon)})...'),
         duration: const Duration(seconds: 2),
       ),
     );
@@ -308,10 +314,10 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
         ),
       );
     }
-    final muthawwifPos = LatLng(
-      group.muthawwifLat ?? (_makkahCenter.latitude + 0.0006),
-      group.muthawwifLon ?? (_makkahCenter.longitude - 0.0006),
-    );
+    final LatLng? muthawwifPos =
+        (group.muthawwifLat != null && group.muthawwifLon != null)
+            ? LatLng(group.muthawwifLat!, group.muthawwifLon!)
+            : null;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF9F7F2),
@@ -322,7 +328,7 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
           FlutterMap(
             mapController: _mapController,
             options: MapOptions(
-              initialCenter: muthawwifPos,
+              initialCenter: muthawwifPos ?? _makkahCenter,
               initialZoom: 15.2,
               minZoom: 12.0,
               maxZoom: 18.0,
@@ -346,19 +352,23 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                     borderStrokeWidth: 1.5,
                   ),
                   // Radius Aman 2 km Sekitar Muthawwif
-                  CircleMarker(
-                    point: muthawwifPos,
-                    radius: 280,
-                    useRadiusInMeter: true,
-                    color: const Color(0xFF4CAF50).withValues(alpha: 0.08),
-                    borderColor: const Color(0xFF4CAF50).withValues(alpha: 0.35),
-                    borderStrokeWidth: 1.5,
-                  ),
+                  if (muthawwifPos != null)
+                    CircleMarker(
+                      point: muthawwifPos,
+                      radius: 280,
+                      useRadiusInMeter: true,
+                      color: const Color(0xFF4CAF50).withValues(alpha: 0.08),
+                      borderColor: const Color(0xFF4CAF50).withValues(alpha: 0.35),
+                      borderStrokeWidth: 1.5,
+                    ),
                 ],
               ),
 
               // Garis Putus-putus Jarak Lurus saat Tracking Jemaah (Gambar 4)
-              if (_isTrackingMember && _selectedMember?.latitude != null && _selectedMember?.longitude != null)
+              if (_isTrackingMember &&
+                  _selectedMember?.latitude != null &&
+                  _selectedMember?.longitude != null &&
+                  muthawwifPos != null)
                 PolylineLayer(
                   polylines: [
                     Polyline(
@@ -487,7 +497,11 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                   ),
 
                   // Badge Jarak Mengambang di Tengah Rute Dotted Line (Gambar 4)
-                  if (_isTrackingMember && _selectedMember?.latitude != null && _selectedMember?.longitude != null)
+                  if (_isTrackingMember &&
+                      _selectedMember?.latitude != null &&
+                      _selectedMember?.longitude != null &&
+                      muthawwifPos != null &&
+                      _selectedMember?.distanceToMuthawwifMeters != null)
                     Marker(
                       point: LatLng(
                         (muthawwifPos.latitude + _selectedMember!.latitude!) / 2,
@@ -512,7 +526,7 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                             const Icon(Icons.directions_walk_rounded, color: Color(0xFF2979FF), size: 14),
                             const SizedBox(width: 4),
                             Text(
-                              GeodesicHelper.formatDistance(_selectedMember!.distanceToMuthawwifMeters ?? 1200),
+                              GeodesicHelper.formatDistance(_selectedMember!.distanceToMuthawwifMeters!),
                               style: GoogleFonts.poppins(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
@@ -524,13 +538,14 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                       ),
                     ),
 
-                  // Marker Muthawwif ("Anda • Mutawwif")
-                  Marker(
-                    point: muthawwifPos,
-                    width: 170,
-                    height: 85,
-                    child: _buildMuthawwifMarker(),
-                  ),
+                  // Marker Muthawwif ("Anda • Mutawwif") — hanya dari payload
+                  if (muthawwifPos != null)
+                    Marker(
+                      point: muthawwifPos,
+                      width: 170,
+                      height: 85,
+                      child: _buildMuthawwifMarker(),
+                    ),
 
                   // Marker Anggota Jemaah
                   ...group.members.map((m) {
@@ -678,7 +693,13 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                         _buildFloatingMapBtn(
                           icon: Icons.navigation_outlined,
                           onTap: () {
-                            _mapController.move(muthawwifPos, 15.2);
+                            if (muthawwifPos != null) {
+                              _mapController.move(muthawwifPos, 15.2);
+                            } else {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Posisi muthawwif belum tersedia.')),
+                              );
+                            }
                           },
                         ),
                         const SizedBox(height: 8),

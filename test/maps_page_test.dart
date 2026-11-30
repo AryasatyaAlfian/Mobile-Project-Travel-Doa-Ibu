@@ -178,7 +178,7 @@ void main() {
       expect(find.byType(MapsTrackMuthawwifView), findsOneWidget);
       expect(find.text('Lacak Mutawwif'), findsOneWidget);
       expect(find.text('Ust. Ahmad Fauzi'), findsOneWidget);
-      expect(find.text('Gerbang King Abdul Aziz (Gate 1)'), findsOneWidget);
+      expect(find.text('Lokasi muthawwif belum tersedia'), findsOneWidget);
 
       // Tap Hubungi
       await tester.tap(find.text('Hubungi'));
@@ -190,11 +190,12 @@ void main() {
       ScaffoldMessenger.of(tester.element(find.byType(MapsTrackMuthawwifView))).removeCurrentSnackBar();
       await tester.pump();
 
-      // Tap Petunjuk Arah
+      // Tap Petunjuk Arah — tanpa koordinat muthawwif, UI harus jujur
+      // menyatakan rute belum tersedia (bukan jarak contoh).
       await tester.tap(find.text('Petunjuk Arah'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.textContaining('Rute navigasi ke Ust. Ahmad Fauzi'), findsOneWidget);
+      expect(find.textContaining('Rute belum tersedia'), findsOneWidget);
     });
 
     testWidgets('Tidak menampilkan marker Muthawwif palsu tanpa data tracker', (tester) async {

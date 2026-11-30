@@ -54,6 +54,12 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
   // Titik default Makkah (Masjidil Haram)
   static const LatLng _makkahCenter = LatLng(21.4225, 39.8262);
 
+  static double? _asDouble(Object? value) {
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value.trim());
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -105,17 +111,24 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
           city = 'Istanbul';
         }
 
-        // Koordinat acuan pusat grup
-        double centerLat = _makkahCenter.latitude + (id % 3) * 0.003;
-        double centerLon = _makkahCenter.longitude + (id % 2) * 0.003;
+        // Koordinat acuan pusat grup hanya dari posisi muthawwif di payload.
+        // Tidak ada titik default: grup tanpa lokasi tidak digambar di peta.
+        final muthLocation = muth?['last_location'];
+        final muthLocationMap = muthLocation is Map
+            ? muthLocation.cast<String, dynamic>()
+            : null;
+        final muthLat = _asDouble(muthLocationMap?['latitude']) ??
+            _asDouble(muth?['latitude']);
+        final muthLon = _asDouble(muthLocationMap?['longitude']) ??
+            _asDouble(muth?['longitude']);
 
         final members = rawMembers.map((m) {
           final memId = (m['identity']?['id'] as num?)?.toInt();
           final isSos = sosList.any((s) => s.jemaahId == memId);
           return AdminTrackingMember.fromJson(
             m,
-            muthawwifLat: centerLat,
-            muthawwifLon: centerLon,
+            muthawwifLat: muthLat,
+            muthawwifLon: muthLon,
             isSos: isSos,
           );
         }).toList();
@@ -132,8 +145,8 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
           muthawwifId: (muth?['id'] as num?)?.toInt() ?? 0,
           muthawwifName: muthName,
           muthawwifPhone: muthPhone,
-          muthawwifLat: centerLat,
-          muthawwifLon: centerLon,
+          muthawwifLat: muthLat,
+          muthawwifLon: muthLon,
           totalJemaah: members.isNotEmpty ? members.length : memberCount,
           safeCount: safe,
           outOfRadiusCount: outOfRad,
@@ -244,8 +257,8 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
               id: alert.jemaahId,
               name: alert.jemaahName,
               phone: alert.phone,
-              latitude: alert.latitude ?? targetGroup.centerLatitude + 0.002,
-              longitude: alert.longitude ?? targetGroup.centerLongitude + 0.002,
+              latitude: alert.latitude ?? targetGroup.centerLatitude,
+              longitude: alert.longitude ?? targetGroup.centerLongitude,
               locationText: alert.locationText,
               hasActiveSos: true,
               distanceToMuthawwifMeters: alert.distanceToMuthawwifMeters,
@@ -271,10 +284,21 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
       _selectedGroup = group;
       _mode = AdminMapsMode.muthawwif;
     });
-    _mapController.move(
-      LatLng(group.centerLatitude, group.centerLongitude),
-      16.0,
-    );
+    final lat = group.centerLatitude;
+    final lon = group.centerLongitude;
+    if (lat != null && lon != null) {
+      _mapController.move(LatLng(lat, lon), 16.0);
+      return;
+    }
+    for (final member in group.members) {
+      if (member.latitude != null && member.longitude != null) {
+        _mapController.move(
+          LatLng(member.latitude!, member.longitude!),
+          16.0,
+        );
+        return;
+      }
+    }
   }
 
   void _selectMember(AdminTrackingMember member) {
@@ -304,6 +328,9 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
   Widget build(BuildContext context) {
     final overview = _currentOverview;
     final activeSos = _sosAlerts.isNotEmpty ? _sosAlerts.first : null;
+    final selectedCenterLat = _selectedGroup?.centerLatitude;
+    final selectedCenterLon = _selectedGroup?.centerLongitude;
+    final hasSelectedCenter = selectedCenterLat != null && selectedCenterLon != null;
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -326,13 +353,14 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
               if (_mode == AdminMapsMode.jemaah &&
                   _selectedMember?.latitude != null &&
                   _selectedMember?.longitude != null &&
-                  _selectedGroup != null)
+                  _selectedGroup != null &&
+                  hasSelectedCenter)
                 PolylineLayer(
                   polylines: [
                     Polyline(
                       points: [
                         LatLng(_selectedMember!.latitude!, _selectedMember!.longitude!),
-                        LatLng(_selectedGroup!.centerLatitude, _selectedGroup!.centerLongitude),
+                        LatLng(selectedCenterLat, selectedCenterLon),
                       ],
                       strokeWidth: 3.5,
                       color: const Color(0xFF2979FF),
@@ -341,11 +369,13 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
                 ),
 
               // Radius Aman 2km Sekitar Muthawwif
-              if (_selectedGroup != null && _mode != AdminMapsMode.overview)
+              if (_selectedGroup != null &&
+                  _mode != AdminMapsMode.overview &&
+                  hasSelectedCenter)
                 CircleLayer(
                   circles: [
                     CircleMarker(
-                      point: LatLng(_selectedGroup!.centerLatitude, _selectedGroup!.centerLongitude),
+                      point: LatLng(selectedCenterLat, selectedCenterLon),
                       radius: 120,
                       useRadiusInMeter: true,
                       color: const Color(0xFF4CAF50).withValues(alpha: 0.1),
@@ -436,6 +466,10 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
     if (_mode == AdminMapsMode.overview) {
       // Cluster Bubbles (Gambar 1)
       for (final g in _filteredGroups) {
+        final lat = g.centerLatitude;
+        final lon = g.centerLongitude;
+        if (lat == null || lon == null) continue;
+
         Color bubbleColor = const Color(0xFF7E57C2); // default ungu
         bool showExclamation = false;
         String badgeText = '';
@@ -450,7 +484,7 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
 
         markers.add(
           Marker(
-            point: LatLng(g.centerLatitude, g.centerLongitude),
+            point: LatLng(lat, lon),
             width: 96,
             height: 82,
             child: GestureDetector(
@@ -560,10 +594,11 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
       // Muthawwif & Jemaah Marker (Gambar 3 & 4)
       final group = _selectedGroup;
       if (group != null) {
-        // Marker Muthawwif
-        markers.add(
-          Marker(
-            point: LatLng(group.centerLatitude, group.centerLongitude),
+        // Marker Muthawwif (hanya bila posisi muthawwif tersedia)
+        if (group.centerLatitude != null && group.centerLongitude != null) {
+          markers.add(
+            Marker(
+              point: LatLng(group.centerLatitude!, group.centerLongitude!),
             width: 120,
             height: 74,
             child: Column(
@@ -609,7 +644,8 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
               ],
             ),
           ),
-        );
+          );
+        }
 
         // Marker Tiap Jemaah
         for (final m in group.members) {
@@ -886,11 +922,10 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
         _buildCircleControlButton(
           icon: Icons.near_me_outlined,
           onTap: () {
-            if (_selectedGroup != null) {
-              _mapController.move(
-                LatLng(_selectedGroup!.centerLatitude, _selectedGroup!.centerLongitude),
-                16.0,
-              );
+            final centerLat = _selectedGroup?.centerLatitude;
+            final centerLon = _selectedGroup?.centerLongitude;
+            if (centerLat != null && centerLon != null) {
+              _mapController.move(LatLng(centerLat, centerLon), 16.0);
             } else {
               _mapController.move(_makkahCenter, 15.2);
             }

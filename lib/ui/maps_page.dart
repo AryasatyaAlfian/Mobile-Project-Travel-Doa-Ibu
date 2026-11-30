@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../core/coordinates.dart';
 import '../services/travel_api.dart';
 import '../services/location_tracking_service.dart';
 import 'maps_my_location_sheet.dart';
@@ -55,12 +56,17 @@ class _MapsPageState extends State<MapsPage> {
   static const Color _green = Color(0xFF10B981);
   static const Color _red = Color(0xFFEF4444);
 
-  // Status Lokasi & Koordinat Lapangan (Dinamis dari Backend)
+  // Status Lokasi & Koordinat Lapangan (hanya dari payload tracker).
+  // Nilai contoh/default tidak pernah dipakai: bila belum ada data, UI
+  // menampilkan "Belum diketahui".
   String _currentAddress = '';
-  String _currentCoords = '';
-  double _currentLat = 0;
-  double _currentLng = 0;
-  bool _hasLocation = false;
+  GeoCoordinate? _trackerLocation;
+  GeoCoordinate? _deviceLocation;
+
+  GeoCoordinate? get _activeLocation => _deviceLocation ?? _trackerLocation;
+  bool get _hasLocation => _activeLocation != null;
+  String get _currentCoords =>
+      _trackerLocation?.label ?? GeoCoordinate.unknownLabel;
 
   // Profil Jemaah & Rombongan (Dinamis dari Backend)
   String _userName = 'Zara';
@@ -100,10 +106,13 @@ class _MapsPageState extends State<MapsPage> {
     if (!mounted) return;
     final pos = LocationTrackingService.instance.lastPosition.value;
     if (pos == null) return;
+    final coordinate = GeoCoordinate.tryParse(pos.latitude, pos.longitude);
+    if (coordinate == null) return;
     setState(() {
-      _currentLat = pos.latitude;
-      _currentLng = pos.longitude;
-      _hasLocation = true;
+      // Posisi perangkat hanya dipakai untuk pengiriman SOS/check-in.
+      // Kartu dan marker tetap memakai `last_location` dari payload agar
+      // UI, marker, dan server menunjuk titik yang sama.
+      _deviceLocation = coordinate;
     });
   }
 
@@ -173,11 +182,21 @@ class _MapsPageState extends State<MapsPage> {
       } else {
         _peerMembers = const [];
         _groupId = '';
+        _trackerLocation = null;
+        _currentAddress = '';
+        _lastFixAt = null;
       }
     });
   }
 
   void _applyTrackerData(Map<String, dynamic> tracker) {
+    // Payload terbaru adalah sumber tunggal untuk koordinat kartu & marker.
+    // Jangan pertahankan nilai lama bila payload tidak lagi memuat lokasi.
+    _trackerLocation = null;
+    _currentAddress = '';
+    _lastFixAt = null;
+    _groupId = '';
+
     if (tracker['identity'] != null) {
       final idData = tracker['identity'] as Map<String, dynamic>;
       if (idData['name'] != null) {
@@ -195,19 +214,14 @@ class _MapsPageState extends State<MapsPage> {
         _groupId = grp['name'].toString();
       }
     }
-    if (tracker['last_location'] != null) {
-      final loc = tracker['last_location'] as Map<String, dynamic>;
-      if (loc['latitude'] != null && loc['longitude'] != null) {
-        _currentLat = (loc['latitude'] as num).toDouble();
-        _currentLng = (loc['longitude'] as num).toDouble();
-        _hasLocation = true;
-        final updatedAt =
-            loc['updated_at'] ?? loc['received_at'] ?? loc['recorded_at'];
-        if (updatedAt is String) {
-          _lastFixAt = DateTime.tryParse(updatedAt)?.toLocal() ?? _lastFixAt;
-        }
-        _currentCoords =
-            '${_currentLat.toStringAsFixed(4)}° N, ${_currentLng.toStringAsFixed(4)}° E';
+    final rawLoc = tracker['last_location'];
+    final loc = rawLoc is Map ? rawLoc.cast<String, dynamic>() : null;
+    if (loc != null) {
+      _trackerLocation = GeoCoordinate.fromJson(loc);
+      final updatedAt =
+          loc['updated_at'] ?? loc['received_at'] ?? loc['recorded_at'];
+      if (updatedAt is String) {
+        _lastFixAt = DateTime.tryParse(updatedAt)?.toLocal();
       }
       if (loc['address'] != null && loc['address'].toString().isNotEmpty) {
         _currentAddress = loc['address'].toString();
@@ -242,7 +256,8 @@ class _MapsPageState extends State<MapsPage> {
       );
 
   void _triggerSos() {
-    if (!_hasLocation) {
+    final coords = _activeLocation;
+    if (coords == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Lokasi belum tersedia. Aktifkan lokasi lalu coba lagi.')),
       );
@@ -263,8 +278,8 @@ class _MapsPageState extends State<MapsPage> {
 
     // Panggil API Backend POST /api/v1/me/sos
     widget.api?.sendSos(
-      latitude: _currentLat,
-      longitude: _currentLng,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
       message: 'Panggilan Darurat Jemaah Lapangan - Mohon Bantuan Mutawwif Segera!',
     );
 
@@ -302,7 +317,8 @@ class _MapsPageState extends State<MapsPage> {
   }
 
   Future<void> _handleCheckIn() async {
-    if (!_hasLocation) {
+    final coords = _activeLocation;
+    if (coords == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Lokasi belum tersedia. Check In dinonaktifkan.')),
       );
@@ -312,8 +328,8 @@ class _MapsPageState extends State<MapsPage> {
     try {
       if (widget.api != null) {
         await widget.api!.sendLocation(
-          latitude: _currentLat,
-          longitude: _currentLng,
+          latitude: coords.latitude,
+          longitude: coords.longitude,
           accuracyM: 8.0,
         );
       }
@@ -342,7 +358,7 @@ class _MapsPageState extends State<MapsPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Check In tersimpan offline pada koordinat $_currentCoords',
+              'Check In tersimpan offline pada koordinat ${coords.label}',
               style: GoogleFonts.poppins(fontSize: 12),
             ),
             backgroundColor: const Color(0xFF2563EB),
@@ -372,7 +388,7 @@ class _MapsPageState extends State<MapsPage> {
 
   bool get _isLive {
     final ts = _lastFixAt;
-    return _hasLocation &&
+    return _trackerLocation != null &&
         ts != null &&
         DateTime.now().difference(ts).inSeconds < 60 &&
         _locationState == LocationTrackingState.running;
@@ -404,6 +420,7 @@ class _MapsPageState extends State<MapsPage> {
       case LocationTrackingState.acquiring:
         return 'Mencari lokasi…';
       case LocationTrackingState.running:
+        if (_trackerLocation == null) return 'Menunggu lokasi diterima server';
         return _currentAddress.isEmpty ? 'Lokasi terbaru diterima' : _currentAddress;
       case LocationTrackingState.idle:
         return _currentAddress.isEmpty ? 'Lokasi belum diketahui' : _currentAddress;
@@ -429,8 +446,8 @@ class _MapsPageState extends State<MapsPage> {
             Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             Text(lat == null || lng == null
-                ? 'Lokasi belum tersedia'
-                : '${(lat as num).toStringAsFixed(4)}, ${(lng as num).toStringAsFixed(4)}'),
+                ? GeoCoordinate.unknownLabel
+                : formatCoordinate(lat, lng)),
             const SizedBox(height: 4),
             Text(updated == null ? 'Waktu belum tersedia' : _peerAgeLabel(updated),
                 style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
@@ -515,14 +532,14 @@ class _MapsPageState extends State<MapsPage> {
                       builder: (context) => MapsTrackMuthawwifView(
                         api: widget.api,
                         groupId: _groupId,
-                        userLat: _currentLat,
-                        userLng: _currentLng,
+                        userLat: _trackerLocation?.latitude,
+                        userLng: _trackerLocation?.longitude,
                       ),
                     ),
                   );
                 },
-                userLat: _currentLat,
-                userLng: _currentLng,
+                userLat: _trackerLocation?.latitude,
+                userLng: _trackerLocation?.longitude,
                 peerMembers: _peerMembers,
                 onTapPeer: _showPeerDetail,
               ),
@@ -598,8 +615,8 @@ class _MapsPageState extends State<MapsPage> {
                             builder: (context) => MapsTrackMuthawwifView(
                               api: widget.api,
                               groupId: _groupId,
-                              userLat: _currentLat,
-                              userLng: _currentLng,
+                              userLat: _trackerLocation?.latitude,
+                              userLng: _trackerLocation?.longitude,
                             ),
                           ),
                         );
@@ -1197,11 +1214,10 @@ class _MapsPageState extends State<MapsPage> {
             ],
           ),
           const SizedBox(height: 2),
-          if (_currentCoords.isNotEmpty)
-            Text(
-              'Coordinates: $_currentCoords',
-              style: GoogleFonts.poppins(fontSize: 10, color: _muted),
-            ),
+          Text(
+            'Coordinates: $_currentCoords',
+            style: GoogleFonts.poppins(fontSize: 10, color: _muted),
+          ),
           if (_peerMembers.isNotEmpty) ...[
             const SizedBox(height: 6),
             _buildPeerListCard(),

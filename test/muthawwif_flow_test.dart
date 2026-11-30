@@ -151,8 +151,6 @@ void main() {
         id: 101,
         name: 'Zara Anselma',
         isLeader: true,
-        passportNumber: 'A1234567',
-        birthDate: '12 Januari 2004',
         phone: '+62 812 3456 7890',
         roomMakkah: '101 (Double)',
         roomMadinah: '205 (Double)',
@@ -161,7 +159,6 @@ void main() {
       expect(member.id, 101);
       expect(member.name, 'Zara Anselma');
       expect(member.isLeader, true);
-      expect(member.passportNumber, 'A1234567');
       expect(member.roomMakkah, '101 (Double)');
     });
 
@@ -264,7 +261,7 @@ void main() {
       expect(find.text('Aisyah Rahma'), findsOneWidget);
     });
 
-    testWidgets('MuthawwifMemberDetailPage renders passport and room numbers', (tester) async {
+    testWidgets('MuthawwifMemberDetailPage menampilkan kamar tanpa paspor', (tester) async {
       final mockApi = MockTravelApi();
       final group = MuthawwifGroupInfo.defaultPreset();
       final member = MuthawwifMemberInfo(
@@ -272,8 +269,6 @@ void main() {
         name: 'Zara Anselma',
         roleLabel: 'Ketua Rombongan',
         isLeader: true,
-        passportNumber: 'A1234567',
-        birthDate: '12 Januari 2004',
         phone: '+62 812 3456 7890',
         roomMakkah: '101 (Double)',
         roomMadinah: '205 (Double)',
@@ -292,7 +287,8 @@ void main() {
 
       expect(find.text('Zara Anselma'), findsOneWidget);
       expect(find.text('Ketua Rombongan'), findsOneWidget);
-      expect(find.text('A1234567'), findsOneWidget);
+      expect(find.text('A1234567'), findsNothing);
+      expect(find.text('Nomor Paspor'), findsNothing);
       expect(find.textContaining('101 (Double)'), findsOneWidget);
       expect(find.textContaining('205 (Double)'), findsOneWidget);
     });

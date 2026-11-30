@@ -96,8 +96,6 @@ class MuthawwifMemberInfo {
     required this.name,
     this.roleLabel = 'Anggota',
     this.isLeader = false,
-    this.passportNumber,
-    this.birthDate,
     this.phone,
     this.roomMakkah,
     this.roomMadinah,
@@ -115,8 +113,6 @@ class MuthawwifMemberInfo {
   final String name;
   final String roleLabel;
   final bool isLeader;
-  final String? passportNumber;
-  final String? birthDate;
   final String? phone;
   final String? roomMakkah;
   final String? roomMadinah;
@@ -138,185 +134,32 @@ class MuthawwifMemberInfo {
   }
 
   factory MuthawwifMemberInfo.fromBackendJson(Map<String, dynamic> json) {
-    final profile = json['profile'] as Map<String, dynamic>?;
     final lastLoc = json['last_location'] as Map<String, dynamic>?;
     final id = json['id'] as int? ?? 0;
     final name = (json['name'] as String?) ?? 'Jemaah';
-    final isLeader = name.toLowerCase().contains('zara') || id == 3;
+    final isLeader = json['is_leader'] == true;
 
     return MuthawwifMemberInfo(
       id: id,
       name: name,
       roleLabel: isLeader ? 'Ketua Rombongan' : 'Anggota',
       isLeader: isLeader,
-      passportNumber: profile?['passport_number'] as String? ?? 'A${1234500 + id}',
-      birthDate: profile?['birth_date'] as String? ?? '12 Januari 2004',
-      phone: (json['phone'] as String?) ?? '+62 812 3456 7890',
-      roomMakkah: '101 (Double)',
-      roomMadinah: '205 (Double)',
-      latitude: lastLoc?['latitude'] as double?,
-      longitude: lastLoc?['longitude'] as double?,
+      // Nomor paspor & tanggal lahir sengaja tidak dibaca: field itu bukan
+      // kewenangan role muthawwif (lihat catatan backend di FIX_NOTES).
+      phone: json['phone'] as String?,
+      roomMakkah: json['room_makkah'] as String?,
+      roomMadinah: json['room_madinah'] as String?,
+      latitude: _asDouble(lastLoc?['latitude']),
+      longitude: _asDouble(lastLoc?['longitude']),
     );
   }
 
-  static List<MuthawwifMemberInfo> defaultMemberList() {
-    return const [
-      MuthawwifMemberInfo(
-        id: 1,
-        name: 'Zara Anselma',
-        roleLabel: 'Ketua Rombongan',
-        isLeader: true,
-        passportNumber: 'A1234567',
-        birthDate: '12 Januari 2004',
-        phone: '+62 812 3456 7890',
-        roomMakkah: '101 (Double)',
-        roomMadinah: '205 (Double)',
-        locationText: 'Abraj Al Bait',
-        lastSeenMinutes: 1,
-        distanceMeters: 1200,
-        isOutOfRadius: false,
-        latitude: 21.4190,
-        longitude: 39.8260,
-      ),
-      MuthawwifMemberInfo(
-        id: 2,
-        name: 'Aisyah Rahma',
-        roleLabel: 'Anggota',
-        isLeader: false,
-        passportNumber: 'A1234568',
-        birthDate: '15 Maret 1999',
-        phone: '+62 812 9988 7766',
-        roomMakkah: '102 (Triple)',
-        roomMadinah: '206 (Triple)',
-        locationText: 'Abraj Al Bait, Lantai Dasar',
-        lastSeenMinutes: 1,
-        distanceMeters: 1200,
-        isOutOfRadius: false,
-        latitude: 21.4195,
-        longitude: 39.8250,
-      ),
-      MuthawwifMemberInfo(
-        id: 3,
-        name: 'Budi Santoso',
-        roleLabel: 'Anggota',
-        isLeader: false,
-        passportNumber: 'A1234569',
-        birthDate: '20 Juni 1990',
-        phone: '+62 813 4455 6677',
-        roomMakkah: '103 (Quad)',
-        roomMadinah: '207 (Quad)',
-        locationText: 'Pelataran Masjidil Haram',
-        lastSeenMinutes: 4,
-        distanceMeters: 450,
-        isOutOfRadius: false,
-        latitude: 21.4220,
-        longitude: 39.8265,
-      ),
-      MuthawwifMemberInfo(
-        id: 4,
-        name: 'Dewi Lestari',
-        roleLabel: 'Anggota',
-        isLeader: false,
-        passportNumber: 'A1234570',
-        birthDate: '5 Mei 1995',
-        phone: '+62 812 1122 3344',
-        roomMakkah: '104 (Double)',
-        roomMadinah: '208 (Double)',
-        locationText: 'Misfalah',
-        lastSeenMinutes: 5,
-        distanceMeters: 1800,
-        isOutOfRadius: false,
-        latitude: 21.4150,
-        longitude: 39.8240,
-      ),
-      MuthawwifMemberInfo(
-        id: 5,
-        name: 'Fahri Alamsyah',
-        roleLabel: 'Anggota',
-        isLeader: false,
-        passportNumber: 'A1234571',
-        birthDate: '8 Agustus 1988',
-        phone: '+62 815 6677 8899',
-        roomMakkah: '105 (Triple)',
-        roomMadinah: '209 (Triple)',
-        locationText: 'Jabal Omar',
-        lastSeenMinutes: 2,
-        distanceMeters: 900,
-        isOutOfRadius: false,
-        latitude: 21.4210,
-        longitude: 39.8220,
-      ),
-      MuthawwifMemberInfo(
-        id: 6,
-        name: 'Hana Fitriani',
-        roleLabel: 'Anggota',
-        isLeader: false,
-        passportNumber: 'A1234572',
-        birthDate: '10 November 2001',
-        phone: '+62 819 2233 4455',
-        roomMakkah: '106 (Double)',
-        roomMadinah: '210 (Double)',
-        locationText: 'Gerbang King Fahd',
-        lastSeenMinutes: 2,
-        distanceMeters: 550,
-        isOutOfRadius: false,
-        latitude: 21.4230,
-        longitude: 39.8245,
-      ),
-      MuthawwifMemberInfo(
-        id: 7,
-        name: 'Rina Kartika',
-        roleLabel: 'Anggota',
-        isLeader: false,
-        passportNumber: 'A1234573',
-        birthDate: '14 Februari 1993',
-        phone: '+62 855 3668 1111',
-        roomMakkah: '107 (Double)',
-        roomMadinah: '211 (Double)',
-        locationText: 'Ajyad',
-        lastSeenMinutes: 3,
-        distanceMeters: 2400,
-        isOutOfRadius: true,
-        latitude: 21.4110,
-        longitude: 39.8320,
-      ),
-      MuthawwifMemberInfo(
-        id: 8,
-        name: 'Hendra Wijaya',
-        roleLabel: 'Anggota',
-        isLeader: false,
-        passportNumber: 'A1234574',
-        birthDate: '25 Juli 1985',
-        phone: '+62 855 3668 2222',
-        roomMakkah: '108 (Triple)',
-        roomMadinah: '212 (Triple)',
-        locationText: 'Misfalah',
-        lastSeenMinutes: 1,
-        distanceMeters: 2100,
-        isOutOfRadius: true,
-        latitude: 21.4100,
-        longitude: 39.8210,
-      ),
-      MuthawwifMemberInfo(
-        id: 9,
-        name: 'Siti Aminah',
-        roleLabel: 'Anggota',
-        isLeader: false,
-        passportNumber: 'A1234575',
-        birthDate: '3 September 1997',
-        phone: '+62 855 3668 3333',
-        roomMakkah: '109 (Double)',
-        roomMadinah: '213 (Double)',
-        locationText: 'Dekat Gate 79, Masjidil Haram',
-        lastSeenMinutes: 2,
-        distanceMeters: 650,
-        isOutOfRadius: false,
-        isSosActive: false,
-        latitude: 21.4235,
-        longitude: 39.8255,
-      ),
-    ];
+  static double? _asDouble(Object? value) {
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value.trim());
+    return null;
   }
+
 }
 
 /// Item checklist kegiatan jadwal harian muthawwif.

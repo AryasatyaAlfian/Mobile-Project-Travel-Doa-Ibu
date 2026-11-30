@@ -30,7 +30,7 @@ const _validTracker = {
   'status': 'success',
   'data': {
     'identity': {'name': 'Zara Anselma'},
-    'group': {'code': 'AGR8598', 'name': 'Rombongan A'},
+    'group': {'id': 1, 'code': 'AGR8598', 'name': 'Rombongan A'},
     'members': [
       {'identity': {'name': 'Budi'}},
     ],
@@ -52,7 +52,7 @@ void main() {
       expect(result.data['members'], hasLength(1));
     });
 
-    test('200 hanya anggota tanpa grup → tetap ok', () async {
+    test('200 hanya anggota tanpa grup → empty (group.id null)', () async {
       final api = _apiWith(
         (_) async => _json({
           'status': 'success',
@@ -66,7 +66,7 @@ void main() {
 
       final result = await api.getTracker();
 
-      expect(result.status, TrackerStatus.ok);
+      expect(result.status, TrackerStatus.empty);
     });
 
     test('200 tanpa grup dan tanpa anggota → empty', () async {
@@ -96,6 +96,42 @@ void main() {
 
       expect(result.status, TrackerStatus.empty);
       expect(result.data, isEmpty);
+    });
+
+    test('group id null + members kosong → empty (kontrak backend nyata)', () async {
+      final api = _apiWith(
+        (_) async => _json({
+          'status': 'success',
+          'data': {
+            'identity': {'id': 6, 'name': 'Bell Cone'},
+            'group': {'id': null, 'name': null},
+            'members': <Object>[],
+            'last_location': null,
+          },
+        }, 200),
+      );
+
+      final result = await api.getTracker();
+
+      expect(result.status, TrackerStatus.empty);
+      expect(result.isOk, isFalse);
+      expect(result.data['group']['id'], isNull);
+    });
+
+    test('group valid tetapi members kosong → empty', () async {
+      final api = _apiWith(
+        (_) async => _json({
+          'status': 'success',
+          'data': {
+            'group': {'id': 1, 'code': 'AGR-01'},
+            'members': <Object>[],
+          },
+        }, 200),
+      );
+
+      final result = await api.getTracker();
+
+      expect(result.status, TrackerStatus.empty);
     });
 
     test('403 → unauthorized (bukan empty)', () async {
@@ -190,8 +226,10 @@ void main() {
     test('payload tanpa pembungkus data tetap terbaca', () async {
       final api = _apiWith(
         (_) async => _json({
-          'group': {'code': 'TOPLEVEL'},
-          'members': <Object>[],
+          'group': {'id': 1, 'code': 'TOPLEVEL'},
+          'members': [
+            {'identity': {'name': 'Budi'}},
+          ],
         }, 200),
       );
 

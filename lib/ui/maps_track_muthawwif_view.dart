@@ -13,8 +13,8 @@ class MapsTrackMuthawwifView extends StatefulWidget {
   final Muthawwif? muthawwif;
   final VoidCallback? onClose;
   final String groupId;
-  final double userLat;
-  final double userLng;
+  final double? userLat;
+  final double? userLng;
 
   const MapsTrackMuthawwifView({
     super.key,
@@ -22,8 +22,8 @@ class MapsTrackMuthawwifView extends StatefulWidget {
     this.muthawwif,
     this.onClose,
     this.groupId = 'AGR8598',
-    this.userLat = 21.4189,
-    this.userLng = 39.8246,
+    this.userLat,
+    this.userLng,
   });
 
   @override
@@ -40,18 +40,19 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
   late String _muthawwifPhone;
   late String _groupId;
 
-  // Koordinat Muthawwif & Lokasi Terakhir (Sekitar Masjidil Haram Gate 1)
-  double _muthawwifLat = 21.4266;
-  double _muthawwifLng = 39.8328;
-  String _muthawwifGate = 'Gerbang King Abdul Aziz (Gate 1)';
-  String _muthawwifSubLocation = 'Masjidil Haram, Makkah · 1 mnt lalu';
+  // Koordinat muthawwif hanya dari payload (contact/tracker). Tidak ada
+  // titik contoh: bila data belum ada, marker & metrik tidak ditampilkan.
+  double? _muthawwifLat;
+  double? _muthawwifLng;
+  String _muthawwifGate = 'Lokasi muthawwif belum tersedia';
+  String _muthawwifSubLocation = '';
 
-  // Metrik Dinamis yang Dihitung Otomatis
-  double _distanceKm = 1.2;
-  int _walkMinutes = 15;
-  double _routeKm = 1.5;
-  String _bearing = 'Timur Laut';
-  bool _isSafeRadius = true;
+  // Metrik Dinamis yang Dihitung Otomatis (null bila koordinat belum lengkap)
+  double? _distanceKm;
+  int? _walkMinutes;
+  double? _routeKm;
+  String? _bearing;
+  bool? _isSafeRadius;
 
   @override
   void initState() {
@@ -64,17 +65,36 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
   }
 
   void _computeMetrics() {
-    final dist = _haversine(widget.userLat, widget.userLng, _muthawwifLat, _muthawwifLng);
+    final userLat = widget.userLat;
+    final userLng = widget.userLng;
+    final muthawwifLat = _muthawwifLat;
+    final muthawwifLng = _muthawwifLng;
+
+    if (userLat == null ||
+        userLng == null ||
+        muthawwifLat == null ||
+        muthawwifLng == null) {
+      setState(() {
+        _distanceKm = null;
+        _walkMinutes = null;
+        _routeKm = null;
+        _bearing = null;
+        _isSafeRadius = null;
+      });
+      return;
+    }
+
+    final dist = _haversine(userLat, userLng, muthawwifLat, muthawwifLng);
     final walkTime = (dist * 12.5).round().clamp(1, 180);
     final routeDist = dist * 1.25;
-    final brng = _calculateBearing(widget.userLat, widget.userLng, _muthawwifLat, _muthawwifLng);
+    final brng = _calculateBearing(userLat, userLng, muthawwifLat, muthawwifLng);
 
     setState(() {
-      _distanceKm = dist > 0 ? dist : 1.2;
+      _distanceKm = dist;
       _walkMinutes = walkTime;
-      _routeKm = routeDist > 0 ? routeDist : 1.5;
+      _routeKm = routeDist;
       _bearing = brng;
-      _isSafeRadius = _distanceKm <= 2.0;
+      _isSafeRadius = dist <= 2.0;
     });
   }
 
@@ -192,10 +212,24 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
 
   void _openDirections() {
     ScaffoldMessenger.of(context).clearSnackBars();
+    final routeKm = _routeKm;
+    final walkMinutes = _walkMinutes;
+    if (routeKm == null || walkMinutes == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Rute belum tersedia: koordinat muthawwif dan lokasi Anda belum lengkap.',
+            style: GoogleFonts.poppins(fontSize: 13),
+          ),
+          backgroundColor: const Color(0xFF64748B),
+        ),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Rute navigasi ke $_muthawwifName: ${_routeKm.toStringAsFixed(1).replaceAll('.', ',')} km via Ibrahim Al Khalil St (estimasi $_walkMinutes menit jalan kaki).',
+          'Rute navigasi ke $_muthawwifName: ${routeKm.toStringAsFixed(1).replaceAll('.', ',')} km via Ibrahim Al Khalil St (estimasi $walkMinutes menit jalan kaki).',
           style: GoogleFonts.poppins(fontSize: 13),
         ),
         backgroundColor: const Color(0xFF10B981),
@@ -205,6 +239,11 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
 
   @override
   Widget build(BuildContext context) {
+    final isSafeRadius = _isSafeRadius;
+    final distanceKm = _distanceKm;
+    final walkMinutes = _walkMinutes;
+    final routeKm = _routeKm;
+    final bearing = _bearing;
     final bottomInset = MediaQuery.of(context).padding.bottom;
     final sheetPaddingBottom = 16.0 + bottomInset + 16.0;
     // Tinggi estimasi sheet sekitar 370px, posisikan pill aman di atasnya
@@ -336,10 +375,14 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                   decoration: BoxDecoration(
-                    color: _isSafeRadius ? const Color(0xFFDCFCE7) : const Color(0xFFFEF2F2),
+                    color: isSafeRadius == null
+                        ? const Color(0xFFF1F5F9)
+                        : (isSafeRadius ? const Color(0xFFDCFCE7) : const Color(0xFFFEF2F2)),
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(
-                      color: _isSafeRadius ? const Color(0xFF86EFAC) : const Color(0xFFFCA5A5),
+                      color: isSafeRadius == null
+                          ? const Color(0xFFCBD5E1)
+                          : (isSafeRadius ? const Color(0xFF86EFAC) : const Color(0xFFFCA5A5)),
                     ),
                     boxShadow: [
                       BoxShadow(
@@ -352,22 +395,30 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        _isSafeRadius ? Icons.verified_user_rounded : Icons.warning_amber_rounded,
-                        color: _isSafeRadius ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+                        isSafeRadius == null
+                            ? Icons.location_off_outlined
+                            : (isSafeRadius ? Icons.verified_user_rounded : Icons.warning_amber_rounded),
+                        color: isSafeRadius == null
+                            ? const Color(0xFF64748B)
+                            : (isSafeRadius ? const Color(0xFF16A34A) : const Color(0xFFDC2626)),
                         size: 16,
                       ),
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          _isSafeRadius
-                              ? 'Masih dalam radius aman rombongan (< 2 km)'
-                              : 'Di luar radius aman rombongan (> 2 km)',
+                          isSafeRadius == null
+                              ? 'Posisi belum tersedia — menunggu data lokasi'
+                              : (isSafeRadius
+                                  ? 'Masih dalam radius aman rombongan (< 2 km)'
+                                  : 'Di luar radius aman rombongan (> 2 km)'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: GoogleFonts.poppins(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
-                            color: _isSafeRadius ? const Color(0xFF15803D) : const Color(0xFFB91C1C),
+                            color: isSafeRadius == null
+                                ? const Color(0xFF64748B)
+                                : (isSafeRadius ? const Color(0xFF15803D) : const Color(0xFFB91C1C)),
                           ),
                         ),
                       ),
@@ -603,7 +654,9 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
                                         textBaseline: TextBaseline.alphabetic,
                                         children: [
                                           Text(
-                                            _distanceKm.toStringAsFixed(1).replaceAll('.', ','),
+                                            distanceKm == null
+                                                ? '—'
+                                                : distanceKm.toStringAsFixed(1).replaceAll('.', ','),
                                             style: GoogleFonts.poppins(
                                               fontSize: 22,
                                               fontWeight: FontWeight.w800,
@@ -659,13 +712,13 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceAround,
                               children: [
-                                _buildSubMetric('$_walkMinutes mnt', 'Jalan kaki'),
+                                _buildSubMetric(walkMinutes == null ? '—' : '$walkMinutes mnt', 'Jalan kaki'),
                                 Container(width: 1, height: 28, color: const Color(0xFFE2E8F0)),
                                 _buildSubMetric(
-                                    '${_routeKm.toStringAsFixed(1).replaceAll('.', ',')} km',
+                                    routeKm == null ? '—' : '${routeKm.toStringAsFixed(1).replaceAll('.', ',')} km',
                                     'Lewat rute'),
                                 Container(width: 1, height: 28, color: const Color(0xFFE2E8F0)),
-                                _buildSubMetric(_bearing, 'Arah mutawaf'),
+                                _buildSubMetric(bearing ?? '—', 'Arah mutawaf'),
                               ],
                             ),
                           ],
@@ -761,7 +814,7 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
                                                 color: _ink),
                                           ),
                                           Text(
-                                            '$_walkMinutes mnt',
+                                            walkMinutes == null ? '—' : '$walkMinutes mnt',
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: GoogleFonts.poppins(
