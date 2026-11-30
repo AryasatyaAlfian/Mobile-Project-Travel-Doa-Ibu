@@ -6,6 +6,66 @@ import '../core/api_client.dart';
 import '../core/storage/app_storage.dart';
 import '../models/models.dart';
 
+/// Status hasil `GET /me/tracker`.
+///
+/// Sebelumnya semua kegagalan dilebur menjadi peta kosong `{}`, sehingga UI
+/// tidak bisa membedakan 403, gangguan jaringan, 5xx, dan "belum ada
+/// penugasan". Hasil sekarang selalu terklasifikasi.
+enum TrackerStatus { ok, empty, unauthorized, network, server }
+
+/// Hasil terklasifikasi dari [TravelApi.getTracker].
+class TrackerResult {
+  TrackerResult._(
+    this.status, {
+    this.data = const {},
+    this.message = '',
+    this.statusCode,
+  });
+
+  /// 200 dan berisi grup atau anggota rombongan.
+  factory TrackerResult.ok(Map<String, dynamic> data) =>
+      TrackerResult._(TrackerStatus.ok, data: data);
+
+  /// 200 tetapi akun tidak punya grup maupun anggota rombongan.
+  factory TrackerResult.empty([Map<String, dynamic> data = const {}]) =>
+      TrackerResult._(TrackerStatus.empty, data: data);
+
+  /// 401/403 — pengguna tidak berhak mengakses data pelacakan.
+  factory TrackerResult.unauthorized([String message = '', int? statusCode]) =>
+      TrackerResult._(
+        TrackerStatus.unauthorized,
+        message: message,
+        statusCode: statusCode,
+      );
+
+  /// Timeout/soket — server tidak terjangkau.
+  factory TrackerResult.network([String message = '']) =>
+      TrackerResult._(TrackerStatus.network, message: message);
+
+  /// 5xx atau respons rusak — kegagalan di sisi server.
+  factory TrackerResult.server([String message = '', int? statusCode]) =>
+      TrackerResult._(TrackerStatus.server, message: message, statusCode: statusCode);
+
+  final TrackerStatus status;
+
+  /// Payload `data` apa adanya. Kosong untuk unauthorized/network/server.
+  final Map<String, dynamic> data;
+
+  /// Pesan asli dari server/klien (opsional, untuk diagnostik).
+  final String message;
+
+  /// Kode HTTP bila ada.
+  final int? statusCode;
+
+  /// True hanya untuk data valid dan siap ditampilkan.
+  bool get isOk => status == TrackerStatus.ok;
+
+  /// True untuk keadaan yang masuk akal dicoba ulang (gangguan sementara).
+  bool get canRetry =>
+      status == TrackerStatus.network || status == TrackerStatus.server;
+}
+
+
 /// Semua endpoint REST API `/api/v1` yang dipakai aplikasi mobile.
 class TravelApi {
   TravelApi([ApiClient? client]) : client = client ?? ApiClient();
@@ -392,13 +452,45 @@ class TravelApi {
   }
 
   /// Backend: GET /api/v1/me/tracker
-  Future<Map<String, dynamic>> getTracker() async {
+  ///
+  /// Hasil selalu terklasifikasi sebagai [TrackerStatus.ok], [TrackerStatus.empty],
+  /// [TrackerStatus.unauthorized], [TrackerStatus.network], atau
+  /// [TrackerStatus.server]. Exception tidak lagi ditelan menjadi `{}`.
+  Future<TrackerResult> getTracker() async {
+    final Map<String, dynamic> json;
     try {
-      final json = await client.get('/me/tracker');
-      return (json['data'] ?? json) as Map<String, dynamic>;
-    } catch (_) {
-      return {};
+      json = await client.get('/me/tracker');
+    } on ApiException catch (e) {
+      final code = e.statusCode;
+      if (code == 401 || code == 403) {
+        return TrackerResult.unauthorized(e.message, code);
+      }
+      if (code == null) {
+        // ApiClient memberi statusCode null untuk timeout dan kegagalan soket.
+        return TrackerResult.network(e.message);
+      }
+      // 5xx dan 4xx lain (selain otorisasi) = kegagalan memuat data.
+      return TrackerResult.server(e.message, code);
+    } on FormatException {
+      return TrackerResult.server('Respons server tidak valid.');
+    } catch (e) {
+      return TrackerResult.network('$e');
     }
+
+    final raw = json['data'];
+    final Map<String, dynamic> data;
+    if (raw is Map<String, dynamic>) {
+      data = raw;
+    } else if (raw is Map) {
+      data = raw.cast<String, dynamic>();
+    } else {
+      data = json;
+    }
+    final hasGroup = data['group'] is Map;
+    final members = data['members'];
+    final hasMembers = members is List && members.isNotEmpty;
+    if (!hasGroup && !hasMembers) return TrackerResult.empty(data);
+    return TrackerResult.ok(data);
   }
 
   /// Backend: GET /api/v1/me/muthawwif/contact

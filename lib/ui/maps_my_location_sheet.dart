@@ -64,8 +64,9 @@ class _MapsMyLocationSheetState extends State<MapsMyLocationSheet> {
     try {
       final tracker = await widget.api!.getTracker();
       if (!mounted) return;
-      if (tracker['location_status'] != null) {
-        final locStatus = tracker['location_status'] as Map<String, dynamic>;
+      if (tracker.isOk && tracker.data['location_status'] != null) {
+        final locStatus =
+            tracker.data['location_status'] as Map<String, dynamic>;
         if (locStatus['state'] != null) {
           setState(() {
             _isSharingWithGroup = locStatus['state'] == 'available';

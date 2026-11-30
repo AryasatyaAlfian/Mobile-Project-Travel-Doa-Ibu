@@ -42,6 +42,9 @@ class _MapsPageState extends State<MapsPage> {
   List<Map<String, dynamic>> _peerMembers = const [];
   bool _hasAssignment = false;
 
+  /// Status tracker terakhir. `null` berarti masih memuat.
+  TrackerStatus? _trackerStatus;
+
   // State SOS & Timer
   bool _isSosActive = false;
   Timer? _sosTimer;
@@ -120,50 +123,74 @@ class _MapsPageState extends State<MapsPage> {
       });
     }
 
-    if (widget.api == null) return;
-    try {
-      final tracker = await widget.api!.getTracker();
-      if (!mounted) return;
-      setState(() {
-        if (tracker['identity'] != null) {
-          final idData = tracker['identity'] as Map<String, dynamic>;
-          if (idData['name'] != null) {
-            _userName = (idData['name'] as String).split(' ').first;
-          }
-        }
-        if (tracker['members'] is List) {
-          _peerMembers = (tracker['members'] as List).cast<Map<String, dynamic>>();
-        }
-        if (tracker['group'] != null) {
-          final grp = tracker['group'] as Map<String, dynamic>;
-          if (grp['code'] != null) {
-            _groupId = grp['code'].toString();
-          } else if (grp['name'] != null) {
-            _groupId = grp['name'].toString();
-          }
-        }
-        if (tracker['last_location'] != null) {
-          final loc = tracker['last_location'] as Map<String, dynamic>;
-          if (loc['latitude'] != null && loc['longitude'] != null) {
-            _currentLat = (loc['latitude'] as num).toDouble();
-            _currentLng = (loc['longitude'] as num).toDouble();
-            _hasLocation = true;
-            final updatedAt = loc['updated_at'] ?? loc['received_at'] ?? loc['recorded_at'];
-            if (updatedAt is String) {
-              _lastFixAt = DateTime.tryParse(updatedAt)?.toLocal() ?? _lastFixAt;
-            }
-            _currentCoords =
-                '${_currentLat.toStringAsFixed(4)}° N, ${_currentLng.toStringAsFixed(4)}° E';
-          }
-          if (loc['address'] != null && loc['address'].toString().isNotEmpty) {
-            _currentAddress = loc['address'].toString();
-          } else if (loc['label'] != null && loc['label'].toString().isNotEmpty) {
-            _currentAddress = loc['label'].toString();
-          }
-        }
-      });
-    } catch (_) {}
+    if (widget.api == null) {
+      if (mounted) setState(() => _trackerStatus = TrackerStatus.ok);
+      return;
+    }
+    await _loadTracker();
+    await _loadMuthawwifAssignment();
+  }
 
+  /// Memuat tracker dan menyimpan statusnya apa adanya (tidak menelan error).
+  Future<void> _loadTracker() async {
+    final api = widget.api;
+    if (api == null) return;
+    final result = await api.getTracker();
+    if (!mounted) return;
+    setState(() {
+      _trackerStatus = result.status;
+      final hasPayload = result.status == TrackerStatus.ok ||
+          result.status == TrackerStatus.empty;
+      if (hasPayload) {
+        _applyTrackerData(result.data);
+      } else {
+        _peerMembers = const [];
+        _groupId = '';
+      }
+    });
+  }
+
+  void _applyTrackerData(Map<String, dynamic> tracker) {
+    if (tracker['identity'] != null) {
+      final idData = tracker['identity'] as Map<String, dynamic>;
+      if (idData['name'] != null) {
+        _userName = (idData['name'] as String).split(' ').first;
+      }
+    }
+    if (tracker['members'] is List) {
+      _peerMembers = (tracker['members'] as List).cast<Map<String, dynamic>>();
+    }
+    if (tracker['group'] != null) {
+      final grp = tracker['group'] as Map<String, dynamic>;
+      if (grp['code'] != null) {
+        _groupId = grp['code'].toString();
+      } else if (grp['name'] != null) {
+        _groupId = grp['name'].toString();
+      }
+    }
+    if (tracker['last_location'] != null) {
+      final loc = tracker['last_location'] as Map<String, dynamic>;
+      if (loc['latitude'] != null && loc['longitude'] != null) {
+        _currentLat = (loc['latitude'] as num).toDouble();
+        _currentLng = (loc['longitude'] as num).toDouble();
+        _hasLocation = true;
+        final updatedAt =
+            loc['updated_at'] ?? loc['received_at'] ?? loc['recorded_at'];
+        if (updatedAt is String) {
+          _lastFixAt = DateTime.tryParse(updatedAt)?.toLocal() ?? _lastFixAt;
+        }
+        _currentCoords =
+            '${_currentLat.toStringAsFixed(4)}° N, ${_currentLng.toStringAsFixed(4)}° E';
+      }
+      if (loc['address'] != null && loc['address'].toString().isNotEmpty) {
+        _currentAddress = loc['address'].toString();
+      } else if (loc['label'] != null && loc['label'].toString().isNotEmpty) {
+        _currentAddress = loc['label'].toString();
+      }
+    }
+  }
+
+  Future<void> _loadMuthawwifAssignment() async {
     try {
       final muth = await widget.api!.myMuthawwif();
       if (!mounted) return;
@@ -172,6 +199,29 @@ class _MapsPageState extends State<MapsPage> {
         _muthawwifName = muth?.name ?? '';
       });
     } catch (_) {}
+  }
+
+  /// Dipakai tombol "Coba lagi" — hanya untuk network/5xx.
+  Future<void> _retryTracker() async {
+    if (widget.api == null) return;
+    setState(() => _trackerStatus = null);
+    await _loadTracker();
+  }
+
+  String get _assignmentLabel {
+    switch (_trackerStatus) {
+      case TrackerStatus.unauthorized:
+        return 'Tidak punya akses';
+      case TrackerStatus.network:
+      case TrackerStatus.server:
+        return 'Gagal memuat';
+      case TrackerStatus.empty:
+        return 'Belum ada penugasan';
+      case TrackerStatus.ok:
+      case null:
+        break;
+    }
+    return _groupId.isNotEmpty ? _groupId : 'Belum ada penugasan';
   }
 
   void _triggerSos() {
@@ -480,6 +530,10 @@ class _MapsPageState extends State<MapsPage> {
                         // Chip Profil Jemaah + Notifikasi + Menu (Sesuai Figma Normal)
                         _buildNormalTopBar(),
                         const SizedBox(height: 12),
+                      ],
+                      if (_showsTrackerBanner) ...[
+                        _buildTrackerStatusCard(),
+                        const SizedBox(height: 8),
                       ],
                       // Floating Card Alamat & Live Tracking
                       _buildAddressCard(),
@@ -894,7 +948,7 @@ class _MapsPageState extends State<MapsPage> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        _hasAssignment && _groupId.isNotEmpty ? _groupId : 'Belum ada penugasan',
+                        _assignmentLabel,
                         style: GoogleFonts.poppins(
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
@@ -947,6 +1001,118 @@ class _MapsPageState extends State<MapsPage> {
           },
         ),
       ],
+    );
+  }
+
+  bool get _showsTrackerBanner =>
+      _trackerStatus != null && _trackerStatus != TrackerStatus.ok;
+
+  /// Kartu status tracker: membedakan tanpa akses, gagal memuat, dan kosong.
+  Widget _buildTrackerStatusCard() {
+    final status = _trackerStatus;
+    final (Key key, IconData icon, Color color, String title, String subtitle) =
+        switch (status) {
+          TrackerStatus.unauthorized => (
+            const Key('tracker-state-unauthorized'),
+            Icons.lock_outline_rounded,
+            _red,
+            'Tidak punya akses',
+            'Akun ini tidak memiliki akses ke data pelacakan rombongan.',
+          ),
+          TrackerStatus.network || TrackerStatus.server => (
+            const Key('tracker-state-error'),
+            Icons.cloud_off_rounded,
+            const Color(0xFFB45309),
+            'Gagal memuat, coba lagi',
+            'Periksa koneksi Anda, lalu muat ulang data penugasan.',
+          ),
+          TrackerStatus.empty => (
+            const Key('tracker-state-empty'),
+            Icons.groups_outlined,
+            _muted,
+            'Belum ada penugasan',
+            'Akun ini belum terhubung ke rombongan mana pun.',
+          ),
+          TrackerStatus.ok || null => (
+            const Key('tracker-state-ok'),
+            Icons.check_circle_outline_rounded,
+            _green,
+            '',
+            '',
+          ),
+        };
+
+    if (status == null || status == TrackerStatus.ok) {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      key: key,
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.25)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x14000000),
+            blurRadius: 10,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: color, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: _ink,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: GoogleFonts.poppins(
+                    fontSize: 10,
+                    color: _muted,
+                    height: 1.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (status == TrackerStatus.network ||
+              status == TrackerStatus.server) ...[
+            const SizedBox(width: 6),
+            TextButton(
+              key: const Key('tracker-retry'),
+              onPressed: _retryTracker,
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFF2563EB),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                minimumSize: const Size(0, 32),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Text(
+                'Coba lagi',
+                style: GoogleFonts.poppins(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 

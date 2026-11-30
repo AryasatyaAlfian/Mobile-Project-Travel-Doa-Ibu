@@ -159,15 +159,18 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
     try {
       final tracker = await widget.api!.getTracker();
       if (!mounted) return;
-      if (tracker['group'] != null) {
-        final grp = tracker['group'] as Map<String, dynamic>;
-        setState(() {
-          if (grp['code'] != null) {
-            _groupId = grp['code'].toString();
-          } else if (grp['name'] != null) {
-            _groupId = grp['name'].toString();
-          }
-        });
+      if (tracker.isOk) {
+        final data = tracker.data;
+        if (data['group'] != null) {
+          final grp = data['group'] as Map<String, dynamic>;
+          setState(() {
+            if (grp['code'] != null) {
+              _groupId = grp['code'].toString();
+            } else if (grp['name'] != null) {
+              _groupId = grp['name'].toString();
+            }
+          });
+        }
       }
     } catch (_) {}
 
