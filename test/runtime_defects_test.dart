@@ -313,7 +313,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // Ruang nav (tinggi + margin + inset + gutter) direservasi di luar scroll
-    // view; di dalam scroll view hanya tersisa gutter.
+    // view; di dalam scroll view tersisa gutter + tail padding agar subtitle
+    // kartu terakhir dapat berhenti penuh di atas nav (D-2a).
     final safeArea = tester.widget<Padding>(
       find.byKey(const Key('profile-nav-safe-area')),
     );
@@ -324,7 +325,12 @@ void main() {
     final scroll = tester.widget<SingleChildScrollView>(
       find.byKey(const Key('profile-scroll-view')),
     );
-    expect(scroll.padding, const EdgeInsets.only(bottom: kFloatingNavGutter));
+    expect(
+      scroll.padding,
+      const EdgeInsets.only(
+        bottom: kFloatingNavGutter + kFloatingNavTailPadding,
+      ),
+    );
   });
 
   test('label Nadia membedakan tanpa grup dan grup tanpa muthawwif', () {

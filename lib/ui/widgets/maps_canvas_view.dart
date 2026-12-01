@@ -70,6 +70,40 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
     return LatLng(lat, lon);
   }
 
+  /// Koordinat anggota rombongan yang valid, atau null bila payload tidak
+  /// memuat lokasi yang bisa dipakai. Marker anggota hanya dirender dari data
+  /// nyata — tidak ada titik contoh.
+  LatLng? _peerCoord(Map<String, dynamic> peer) {
+    final loc = peer['last_location'];
+    if (loc is! Map) return null;
+    final lat = loc['latitude'];
+    final lng = loc['longitude'];
+    if (lat is! num || lng is! num) return null;
+    final latD = lat.toDouble();
+    final lngD = lng.toDouble();
+    if (!latD.isFinite || !lngD.isFinite) return null;
+    if (latD < -90 || latD > 90 || lngD < -180 || lngD > 180) return null;
+    return LatLng(latD, lngD);
+  }
+
+  String _peerName(Map<String, dynamic> peer) {
+    final identity = peer['identity'];
+    final raw = identity is Map ? identity['name'] as String? ?? '' : '';
+    return raw.trim().isEmpty ? 'rombongan' : raw.trim();
+  }
+
+  String _peerInitials(Map<String, dynamic> peer) {
+    final name = _peerName(peer);
+    if (name == 'rombongan') return 'J';
+    return name
+        .split(RegExp(r'\s+'))
+        .where((e) => e.isNotEmpty)
+        .take(2)
+        .map((e) => e[0])
+        .join()
+        .toUpperCase();
+  }
+
   LatLng? get _midpointCoord {
     final user = _userCoord;
     final muthawwif = _muthawwifCoord;
@@ -124,13 +158,8 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
         final user = _userCoord;
         if (user != null) points.add(user);
         for (final peer in widget.peerMembers) {
-          final loc = peer['last_location'];
-          if (loc is Map && loc['latitude'] != null && loc['longitude'] != null) {
-            points.add(LatLng(
-              (loc['latitude'] as num).toDouble(),
-              (loc['longitude'] as num).toDouble(),
-            ));
-          }
+          final coord = _peerCoord(peer);
+          if (coord != null) points.add(coord);
         }
         if (points.isEmpty) return;
         final lat = points.map((p) => p.latitude).reduce((a, b) => a + b) / points.length;
@@ -239,70 +268,16 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
                 ],
               ),
 
-            // Marker Layer (Ka'bah, Mutawwif, Jemaah, Radius, SOS)
+            // Marker layer dekoratif (Ka'bah, Mutawwif, jarak, posisi user).
+            //
+            // Marker anggota TIDAK ikut di layer ini: layer ini berada di
+            // bawah layer marker anggota (lihat layer terakhir di children).
+            // Sebelumnya marker anggota berada di urutan pertama sehingga
+            // marker "Anda • Jemaah" (150x150) dan label Ka'bah menutupi dan
+            // menelan tap marker anggota yang koordinatnya bertumpuk.
             MarkerLayer(
+              key: const Key('map-marker-layer-decoration'),
               markers: [
-                for (final (index, peer) in widget.peerMembers.indexed)
-                  if (peer['last_location'] is Map &&
-                      peer['last_location']['latitude'] != null &&
-                      peer['last_location']['longitude'] != null)
-                    Marker(
-                      point: LatLng(
-                        (peer['last_location']['latitude'] as num).toDouble(),
-                        (peer['last_location']['longitude'] as num).toDouble(),
-                      ),
-                      width: 64,
-                      height: 64,
-                      // Hit target penuh 64x64 (min 44x44): sebelumnya gesture
-                      // hanya menerima area lingkaran 32 px sehingga marker
-                      // sulit/tidak bisa di-tap.
-                      child: Semantics(
-                        button: true,
-                        label:
-                            'Anggota ${(peer['identity']?['name'] as String? ?? '').trim()}',
-                        child: GestureDetector(
-                          key: Key('peer-marker-$index'),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => widget.onTapPeer?.call(peer),
-                          child: SizedBox.expand(
-                            child: Center(
-                              child: Container(
-                                width: 40,
-                                height: 40,
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF1F2937),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: Colors.white, width: 2),
-                                  boxShadow: const [
-                                    BoxShadow(
-                                      color: Color(0x33000000),
-                                      blurRadius: 6,
-                                      offset: Offset(0, 2),
-                                    ),
-                                  ],
-                                ),
-                                child: Center(
-                                  child: Text(
-                                    (peer['identity']?['name'] as String? ?? 'J')
-                                        .trim()
-                                        .split(RegExp(r'\s+'))
-                                        .take(2)
-                                        .map((e) => e.isEmpty ? '' : e[0])
-                                        .join()
-                                        .toUpperCase(),
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
                 // Marker Ka'bah di Masjidil Haram
                 Marker(
                   point: _kabahCoord,
@@ -594,6 +569,64 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
                 ),
               ],
             ),
+
+            // Marker layer anggota rombongan — child TERAKHIR FlutterMap.
+            //
+            // Urutan children menentukan urutan hit-test: Stack menguji child
+            // terakhir lebih dulu. Dengan layer ini di paling atas, tap pada
+            // marker anggota tidak lagi ditelan tile/marker dekoratif atau
+            // gesture pan/zoom peta yang berada di bawahnya.
+            MarkerLayer(
+              key: const Key('map-marker-layer-peers'),
+              markers: [
+                for (final (index, peer) in widget.peerMembers.indexed)
+                  if (_peerCoord(peer) != null)
+                    Marker(
+                      point: _peerCoord(peer)!,
+                      width: 64,
+                      height: 64,
+                      child: Semantics(
+                        button: true,
+                        label: 'Anggota ${_peerName(peer)}',
+                        child: GestureDetector(
+                          key: Key('peer-marker-$index'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => widget.onTapPeer?.call(peer),
+                          child: SizedBox.expand(
+                            child: Center(
+                              child: Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF1F2937),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Colors.white, width: 2),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Color(0x33000000),
+                                      blurRadius: 6,
+                                      offset: Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    _peerInitials(peer),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+              ],
+            ),
           ],
         ),
 
@@ -707,6 +740,12 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
 
 /// Painter Radar Sight Cone (Arah Pandang Jemaah)
 class _SightConePainter extends CustomPainter {
+  /// Cone ini murni dekoratif. Tanpa override ini `RenderCustomPaint`
+  /// menganggap seluruh kotak 90x90 sebagai area ter-hit dan menelan tap
+  /// menuju marker anggota yang berada di dekat posisi user.
+  @override
+  bool hitTest(Offset position) => false;
+
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);

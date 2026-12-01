@@ -8,9 +8,12 @@ import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/api_client.dart';
+import '../core/contact_privacy.dart';
+import '../models/muthawwif_models.dart';
 import '../services/travel_api.dart';
 import 'admin_maps_page.dart';
 import 'muthawwif/muthawwif_maps_page.dart';
+import 'muthawwif/muthawwif_member_detail_page.dart';
 
 const Color _gold = Color(0xFFECC485);
 const Color _bg = Color(0xFFFFF8EC);
@@ -888,8 +891,45 @@ class _GroupManagementPageState extends State<GroupManagementPage> {
                   leading: CircleAvatar(backgroundColor: _bg, child: Text(_text(member['name']).isEmpty ? '?' : _text(member['name'])[0].toUpperCase())),
                   title: Text(_text(member['name']), style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w600)),
                   subtitle: Text(visaLabel(_text(member['visa_status'])), style: GoogleFonts.poppins(fontSize: 11, color: visaColor(_text(member['visa_status'])))),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Call site admin → halaman Detail Anggota yang sama
+                      // dengan alur muthawwif, tetapi dengan viewerRole admin
+                      // supaya nomor telepon (kewenangan admin) tampil.
+                      TextButton(
+                        key: Key('admin-member-detail-${member['id']}'),
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(0, 36),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          foregroundColor: _ink,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: () {
+                          final memberId = member['id'] as int?;
+                          if (memberId == null) return;
+                          Navigator.pop(context);
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => MuthawwifMemberDetailPage(
+                                api: widget.api,
+                                member: MuthawwifMemberInfo.fromBackendJson(member),
+                                group: MuthawwifGroupInfo.fromBackend(groupData: group),
+                                viewerRole: MemberViewerRole.admin,
+                              ),
+                            ),
+                          );
+                        },
+                        child: const Text(
+                          'Detail',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right, size: 18),
+                    ],
+                  ),
+                  onTap: () {
                     final memberId = member['id'] as int?;
                     if (memberId == null) return;
                     Navigator.pop(context);

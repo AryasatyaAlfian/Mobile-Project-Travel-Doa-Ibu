@@ -147,7 +147,9 @@ class _ProfilePageState extends State<ProfilePage> {
                 child: SingleChildScrollView(
                   key: const Key('profile-scroll-view'),
                   physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.only(bottom: kFloatingNavGutter),
+                  padding: const EdgeInsets.only(
+                    bottom: kFloatingNavGutter + kFloatingNavTailPadding,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [

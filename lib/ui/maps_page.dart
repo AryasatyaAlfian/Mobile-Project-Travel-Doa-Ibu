@@ -41,17 +41,28 @@ class MapsPage extends StatefulWidget {
   final TravelApi? api;
   final VoidCallback? onBackToHome;
 
+  /// Jarak minimum antar-refetch otomatis tracker (resume aplikasi / tab
+  /// kembali aktif). Mencegah spam request saat pengguna berpindah tab atau
+  /// membuka-menutup aplikasi berulang kali.
+  final Duration trackerRefreshMinInterval;
+
+  /// Sumber waktu yang bisa diganti pada test agar guard 30 detik dapat diuji
+  /// tanpa menunggu waktu nyata.
+  final DateTime Function()? nowProvider;
+
   const MapsPage({
     super.key,
     this.api,
     this.onBackToHome,
+    this.trackerRefreshMinInterval = const Duration(seconds: 30),
+    this.nowProvider,
   });
 
   @override
   State<MapsPage> createState() => _MapsPageState();
 }
 
-class _MapsPageState extends State<MapsPage> {
+class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
   static const Color _ink = Color(0xFF1E293B);
   static const Color _muted = Color(0xFF64748B);
   static const Color _green = Color(0xFF10B981);
@@ -97,13 +108,72 @@ class _MapsPageState extends State<MapsPage> {
   /// (`gps_disabled`, `acquisition_failed`, `permission_denied`, ...).
   String? _serverLocationState;
 
+  /// Waktu (sumber: [MapsPage.nowProvider]) saat request tracker terakhir
+  /// dimulai. Dipakai guard anti-spam refetch otomatis.
+  DateTime? _lastTrackerFetchAt;
+
+  /// Sedang memuat ulang tracker di latar (indikator halus di kartu alamat).
+  bool _isRefreshingTracker = false;
+
+  /// Status `TickerMode` terakhir. TickerMode menjadi `true` lagi ketika tab
+  /// peta kembali aktif; transisi false→true memicu refetch.
+  bool _tickerModeEnabled = true;
+  bool _didBuildOnce = false;
+
+  DateTime _now() => widget.nowProvider?.call() ?? DateTime.now();
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadUserAndTrackerData();
     LocationTrackingService.instance.state.addListener(_onLocationStateChanged);
     LocationTrackingService.instance.lastPosition.addListener(_onPositionUpdated);
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeStartLocation());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    final becameActive = _didBuildOnce && enabled && !_tickerModeEnabled;
+    _tickerModeEnabled = enabled;
+    _didBuildOnce = true;
+    if (becameActive) {
+      // Tab peta dibuka kembali: label umur lokasi tidak boleh tertinggal
+      // sampai aplikasi di-cold start. Ditunda ke frame berikutnya karena
+      // didChangeDependencies berjalan di tengah proses build.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _refreshTrackerInBackground();
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed) {
+      _refreshTrackerInBackground();
+    }
+  }
+
+  /// Refetch tracker dengan guard minimal [MapsPage.trackerRefreshMinInterval].
+  ///
+  /// Tidak menampilkan spinner besar: data lama tetap tampil dan hanya garis
+  /// progres tipis di kartu alamat yang muncul selama request berjalan.
+  Future<void> _refreshTrackerInBackground() async {
+    if (widget.api == null || _isRefreshingTracker) return;
+    final last = _lastTrackerFetchAt;
+    if (last != null && _now().difference(last) < widget.trackerRefreshMinInterval) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _isRefreshingTracker = true);
+    try {
+      await _loadTracker();
+    } finally {
+      if (mounted) setState(() => _isRefreshingTracker = false);
+    }
   }
 
   void _onLocationStateChanged() {
@@ -145,6 +215,7 @@ class _MapsPageState extends State<MapsPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     LocationTrackingService.instance.state.removeListener(_onLocationStateChanged);
     LocationTrackingService.instance.lastPosition.removeListener(_onPositionUpdated);
     _sosTimer?.cancel();
@@ -172,6 +243,7 @@ class _MapsPageState extends State<MapsPage> {
   Future<void> _loadTracker() async {
     final api = widget.api;
     if (api == null) return;
+    _lastTrackerFetchAt = _now();
     final result = await api.getTracker();
     if (!mounted) return;
     setState(() {
@@ -1220,6 +1292,20 @@ class _MapsPageState extends State<MapsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Indikator halus saat tracker dimuat ulang di latar (resume / tab
+          // kembali aktif). Tinggi tetap 2 px agar layout tidak melompat.
+          SizedBox(
+            height: 2,
+            child: _isRefreshingTracker
+                ? const LinearProgressIndicator(
+                    key: Key('tracker-refresh-indicator'),
+                    minHeight: 2,
+                    backgroundColor: Color(0xFFE2E8F0),
+                    valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF10B981)),
+                  )
+                : null,
+          ),
+          const SizedBox(height: 6),
           PresenceTicker(
             builder: (context, now) {
               final issue = _locationIssue;
