@@ -14,6 +14,7 @@ import 'package:mobile_project_doa_ibu/services/location_tracking_service.dart';
 import 'package:mobile_project_doa_ibu/services/travel_api.dart';
 import 'package:mobile_project_doa_ibu/ui/maps_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_page.dart';
+import 'package:mobile_project_doa_ibu/ui/widgets/floating_nav_metrics.dart';
 
 class MemoryStorage implements AppStorage {
   final Map<String, String> _values = {};
@@ -311,10 +312,19 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    final scroll = tester.widget<SingleChildScrollView>(
-      find.byType(SingleChildScrollView).first,
+    // Ruang nav (tinggi + margin + inset + gutter) direservasi di luar scroll
+    // view; di dalam scroll view hanya tersisa gutter.
+    final safeArea = tester.widget<Padding>(
+      find.byKey(const Key('profile-nav-safe-area')),
     );
-    expect(scroll.padding, const EdgeInsets.only(bottom: 57 + 17 + 34 + 20));
+    expect(
+      (safeArea.padding as EdgeInsets).bottom,
+      kFloatingNavHeight + kFloatingNavMargin + 34 + kFloatingNavGutter,
+    );
+    final scroll = tester.widget<SingleChildScrollView>(
+      find.byKey(const Key('profile-scroll-view')),
+    );
+    expect(scroll.padding, const EdgeInsets.only(bottom: kFloatingNavGutter));
   });
 
   test('label Nadia membedakan tanpa grup dan grup tanpa muthawwif', () {

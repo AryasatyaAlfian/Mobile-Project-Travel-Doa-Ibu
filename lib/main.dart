@@ -17,6 +17,7 @@ import 'ui/muthawwif_shell_page.dart';
 import 'ui/package_detail_page.dart';
 import 'ui/profile_page.dart';
 import 'ui/ticket_page.dart';
+import 'ui/widgets/floating_nav_metrics.dart';
 import 'ui/widgets/responsive_shell.dart';
 import 'ui/widgets/skeleton_view.dart';
 
@@ -272,9 +273,9 @@ class _MainScreenState extends State<MainScreen> {
       // Frame 739 — navbar melayang 250 x 57 terkunci di bawah layar, radius 100
       bottomNavigationBar: wide ? null : SafeArea(
         child: Padding(
-          padding: const EdgeInsets.only(bottom: 17),
+          padding: const EdgeInsets.only(bottom: kFloatingNavMargin),
           child: SizedBox(
-            height: 57,
+            height: kFloatingNavHeight,
             child: Center(
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(100),
@@ -282,7 +283,7 @@ class _MainScreenState extends State<MainScreen> {
                   filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
                   child: Container(
                     width: 250,
-                    height: 57,
+                    height: kFloatingNavHeight,
                     color: const Color.fromRGBO(13, 10, 10, 0.15),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,

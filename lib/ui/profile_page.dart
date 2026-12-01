@@ -10,6 +10,7 @@ import 'profile_security_page.dart';
 import 'profile_settings_page.dart';
 import 'jemaah_services_pages.dart';
 import 'widgets/skeleton_view.dart';
+import 'widgets/floating_nav_metrics.dart';
 
 /// Halaman Profil Utama Pengguna (Profile)
 /// Layout 1:1 Presisi Sesuai Figma Prototype Profile:
@@ -106,10 +107,11 @@ class _ProfilePageState extends State<ProfilePage> {
         : (isRoleAdmin ? 'raina@gmail.com' : (isRoleMuthawwif ? 'felix@traveldoaibu.test' : 'jemaah@traveldoaibu.com'));
     final topPadding = MediaQuery.of(context).padding.top;
     final headerHeight = topPadding + 115.0;
-    // Konten harus berhenti di atas floating nav (57 px) + jarak 17 px +
-    // gesture/system inset. Sebelumnya nilai 100 px tetap sehingga item
-    // terakhir ("Visa") tertutup navbar pada layar 402x874.
-    final bottomPadding = 57.0 + 17.0 + MediaQuery.viewPaddingOf(context).bottom + 20.0;
+    // Ruang navigation bar mengambang (tinggi 57 + margin 17 + system inset
+    // bawah + gutter 12) direservasi DI LUAR scroll view. Dengan begitu tidak
+    // ada kartu menu yang pernah terender di bawah pill nav, dan item terakhir
+    // bisa berhenti tepat di atas nav saat daftar di-scroll habis.
+    final navClearance = floatingNavClearance(context);
 
     return Scaffold(
       backgroundColor: _bg,
@@ -133,18 +135,22 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
           ),
 
-          // 2. Konten Scrollable
+          // 2. Konten Scrollable — viewport berhenti di atas navigation bar
           SafeArea(
             bottom: false,
-            child: RefreshIndicator(
-              onRefresh: _handleRefresh,
-              color: _ink,
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.only(bottom: bottomPadding),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+            child: Padding(
+              key: const Key('profile-nav-safe-area'),
+              padding: EdgeInsets.only(bottom: navClearance),
+              child: RefreshIndicator(
+                onRefresh: _handleRefresh,
+                color: _ink,
+                child: SingleChildScrollView(
+                  key: const Key('profile-scroll-view'),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.only(bottom: kFloatingNavGutter),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                     // Top Bar: Judul Halaman "Profile" (Tinggi 44px, Emas Tengah)
                     SizedBox(
                       height: 44,
@@ -159,7 +165,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 12),
 
                     if (_isLoading)
                       Padding(
@@ -310,7 +316,7 @@ class _ProfilePageState extends State<ProfilePage> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 12),
 
                       // 2. Seksi Akun (Jelas Berada di Bawah Header Ka'bah & Kartu Profil)
                       Padding(
@@ -324,7 +330,7 @@ class _ProfilePageState extends State<ProfilePage> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
 
                       // Menu 1: Informasi Akun (Smooth Transition)
                       _buildMenuCard(
@@ -419,6 +425,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         ),
                       if (!isStaff)
                         _buildMenuCard(
+                          cardKey: const Key('profile-menu-visa'),
                           icon: Icons.flight_takeoff_rounded,
                           title: 'Visa & Keberangkatan',
                           subtitle: 'Status visa dan jadwal keberangkatan',
@@ -452,6 +459,7 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
             ),
           ),
+          ),
         ],
       ),
     );
@@ -463,9 +471,11 @@ class _ProfilePageState extends State<ProfilePage> {
     required String subtitle,
     bool isLoading = false,
     required VoidCallback onTap,
+    Key? cardKey,
   }) {
     return Container(
-      margin: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+      key: cardKey,
+      margin: const EdgeInsets.fromLTRB(18, 0, 18, 8),
       child: Material(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
@@ -473,7 +483,7 @@ class _ProfilePageState extends State<ProfilePage> {
           onTap: onTap,
           borderRadius: BorderRadius.circular(18),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(18),
               border: Border.all(color: const Color(0xFFF1E7D5), width: 0.8),

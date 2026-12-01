@@ -230,9 +230,14 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
 
   void _launchPhone(String? phone) {
     if (!mounted) return;
+    // Nomor tidak pernah dicetak ke layar untuk role muthawwif.
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Menghubungi: ${phone ?? "Nomor tidak tersedia"}...'),
+        content: Text(
+          phone == null || phone.trim().isEmpty
+              ? 'Nomor telepon anggota belum tersedia.'
+              : 'Menghubungi anggota rombongan...',
+        ),
         duration: const Duration(seconds: 2),
       ),
     );

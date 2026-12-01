@@ -1,25 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/contact_privacy.dart';
 import '../../models/muthawwif_models.dart';
 import '../../services/travel_api.dart';
 
 /// Halaman Detail Anggota Rombongan (Gambar 1, Screen 4).
-/// Menampilkan profil jemaah, kontak telepon, serta alokasi nomor kamar.
+/// Menampilkan profil jemaah dan alokasi nomor kamar; kontak telepon hanya
+/// untuk admin.
 ///
-/// Nomor paspor dan tanggal lahir tidak pernah ditampilkan di sini: hanya
-/// role admin yang berwenang atas dokumen identitas (kebijakan privasi).
+/// Nomor paspor, tanggal lahir, dan nomor telepon tidak ditampilkan untuk
+/// muthawwif/jemaah: hanya role admin yang berwenang atas PII anggota.
 class MuthawwifMemberDetailPage extends StatelessWidget {
   const MuthawwifMemberDetailPage({
     super.key,
     required this.api,
     required this.member,
     required this.group,
+    this.viewerRole = MemberViewerRole.muthawwif,
   });
 
   final TravelApi api;
   final MuthawwifMemberInfo member;
   final MuthawwifGroupInfo group;
+
+  /// Peran yang sedang melihat halaman ini. Default muthawwif karena halaman
+  /// ini berada di alur bimbingan; admin harus memintanya secara eksplisit.
+  final MemberViewerRole viewerRole;
 
   static const Color _bg = Color(0xFFFFF8EC);
   static const Color _gold = Color(0xFFECC485);
@@ -31,6 +38,13 @@ class MuthawwifMemberDetailPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final topPadding = MediaQuery.of(context).padding.top;
     final headerHeight = topPadding + 115.0;
+    // Nomor telepon hanya untuk admin; role lain tidak pernah menerima nilainya
+    // walau backend masih mengirim field `phone`.
+    final phone = memberPhoneForViewer(
+      member.phone,
+      role: viewerRole,
+      source: 'detail-anggota',
+    );
 
     return Scaffold(
       backgroundColor: _bg,
@@ -210,15 +224,21 @@ class MuthawwifMemberDetailPage extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              // Nomor paspor & tanggal lahir tidak ditampilkan
-                              // untuk role muthawwif (privacy policy).
-                              // 1. Nomor Telepon
-                              _buildDetailItem(
-                                icon: Icons.phone_outlined,
-                                label: 'Nomor Telepon',
-                                value: member.phone ?? 'Belum tersedia',
-                              ),
-                              const Divider(height: 24, thickness: 0.6, color: Color(0xFFF1E7D5)),
+                              // Nomor paspor, tanggal lahir, dan nomor telepon
+                              // tidak ditampilkan untuk muthawwif/jemaah.
+                              // 1. Nomor Telepon (admin saja)
+                              if (phone != null) ...[
+                                _buildDetailItem(
+                                  icon: Icons.phone_outlined,
+                                  label: 'Nomor Telepon',
+                                  value: phone,
+                                ),
+                                const Divider(
+                                  height: 24,
+                                  thickness: 0.6,
+                                  color: Color(0xFFF1E7D5),
+                                ),
+                              ],
 
                               // 2. Kamar
                               _buildDetailItem(

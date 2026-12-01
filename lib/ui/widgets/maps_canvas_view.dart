@@ -242,7 +242,7 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
             // Marker Layer (Ka'bah, Mutawwif, Jemaah, Radius, SOS)
             MarkerLayer(
               markers: [
-                for (final peer in widget.peerMembers)
+                for (final (index, peer) in widget.peerMembers.indexed)
                   if (peer['last_location'] is Map &&
                       peer['last_location']['latitude'] != null &&
                       peer['last_location']['longitude'] != null)
@@ -253,34 +253,54 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
                       ),
                       width: 64,
                       height: 64,
-                      child: GestureDetector(
-                        onTap: () => widget.onTapPeer?.call(peer),
-                        child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 32,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF1F2937),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 2),
-                            ),
+                      // Hit target penuh 64x64 (min 44x44): sebelumnya gesture
+                      // hanya menerima area lingkaran 32 px sehingga marker
+                      // sulit/tidak bisa di-tap.
+                      child: Semantics(
+                        button: true,
+                        label:
+                            'Anggota ${(peer['identity']?['name'] as String? ?? '').trim()}',
+                        child: GestureDetector(
+                          key: Key('peer-marker-$index'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => widget.onTapPeer?.call(peer),
+                          child: SizedBox.expand(
                             child: Center(
-                              child: Text(
-                                (peer['identity']?['name'] as String? ?? 'J')
-                                    .trim()
-                                    .split(RegExp(r'\s+'))
-                                    .take(2)
-                                    .map((e) => e.isEmpty ? '' : e[0])
-                                    .join()
-                                    .toUpperCase(),
-                                style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
+                              child: Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF1F2937),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Colors.white, width: 2),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Color(0x33000000),
+                                      blurRadius: 6,
+                                      offset: Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    (peer['identity']?['name'] as String? ?? 'J')
+                                        .trim()
+                                        .split(RegExp(r'\s+'))
+                                        .take(2)
+                                        .map((e) => e.isEmpty ? '' : e[0])
+                                        .join()
+                                        .toUpperCase(),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                        ],
-                      ),
+                        ),
                       ),
                     ),
                 // Marker Ka'bah di Masjidil Haram

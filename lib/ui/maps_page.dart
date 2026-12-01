@@ -8,6 +8,7 @@ import '../services/location_tracking_service.dart';
 import 'maps_my_location_sheet.dart';
 import 'maps_track_muthawwif_view.dart';
 import 'widgets/maps_canvas_view.dart';
+import 'widgets/tracker_freshness.dart';
 
 /// Label penugasan jemaah yang jujur membedakan tiga keadaan:
 /// tidak punya grup, punya grup tetapi belum ada muthawwif, dan lengkap.
@@ -64,7 +65,6 @@ class _MapsPageState extends State<MapsPage> {
   GeoCoordinate? _deviceLocation;
 
   GeoCoordinate? get _activeLocation => _deviceLocation ?? _trackerLocation;
-  bool get _hasLocation => _activeLocation != null;
   String get _currentCoords =>
       _trackerLocation?.label ?? GeoCoordinate.unknownLabel;
 
@@ -85,7 +85,17 @@ class _MapsPageState extends State<MapsPage> {
   bool _isSendingLocation = false;
 
   LocationTrackingState _locationState = LocationTrackingState.idle;
-  DateTime? _lastFixAt;
+
+  /// Waktu fix dari payload tracker (`last_location.updated_at`).
+  ///
+  /// Hanya sumber ini yang boleh dipakai untuk label umur dan status Live.
+  /// Sebelumnya timestamp ack server lokal menimpa nilai ini sehingga data
+  /// berumur 7 menit bisa tampil sebagai "Live Tracking".
+  DateTime? _trackerFixAt;
+
+  /// `location_status.state` yang dilaporkan server pada payload tracker
+  /// (`gps_disabled`, `acquisition_failed`, `permission_denied`, ...).
+  String? _serverLocationState;
 
   @override
   void initState() {
@@ -93,7 +103,6 @@ class _MapsPageState extends State<MapsPage> {
     _loadUserAndTrackerData();
     LocationTrackingService.instance.state.addListener(_onLocationStateChanged);
     LocationTrackingService.instance.lastPosition.addListener(_onPositionUpdated);
-    LocationTrackingService.instance.lastServerAt.addListener(_onServerAck);
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeStartLocation());
   }
 
@@ -114,13 +123,6 @@ class _MapsPageState extends State<MapsPage> {
       // UI, marker, dan server menunjuk titik yang sama.
       _deviceLocation = coordinate;
     });
-  }
-
-  void _onServerAck() {
-    if (!mounted) return;
-    final ack = LocationTrackingService.instance.lastServerAt.value;
-    if (ack == null) return;
-    setState(() => _lastFixAt = ack);
   }
 
   Future<void> _maybeStartLocation() async {
@@ -145,7 +147,6 @@ class _MapsPageState extends State<MapsPage> {
   void dispose() {
     LocationTrackingService.instance.state.removeListener(_onLocationStateChanged);
     LocationTrackingService.instance.lastPosition.removeListener(_onPositionUpdated);
-    LocationTrackingService.instance.lastServerAt.removeListener(_onServerAck);
     _sosTimer?.cancel();
     super.dispose();
   }
@@ -184,7 +185,8 @@ class _MapsPageState extends State<MapsPage> {
         _groupId = '';
         _trackerLocation = null;
         _currentAddress = '';
-        _lastFixAt = null;
+        _trackerFixAt = null;
+        _serverLocationState = null;
       }
     });
   }
@@ -194,8 +196,17 @@ class _MapsPageState extends State<MapsPage> {
     // Jangan pertahankan nilai lama bila payload tidak lagi memuat lokasi.
     _trackerLocation = null;
     _currentAddress = '';
-    _lastFixAt = null;
+    _trackerFixAt = null;
+    _serverLocationState = null;
     _groupId = '';
+
+    final rawStatus = tracker['location_status'];
+    if (rawStatus is Map) {
+      final state = rawStatus['state'];
+      if (state is String && state.trim().isNotEmpty) {
+        _serverLocationState = state.trim();
+      }
+    }
 
     if (tracker['identity'] != null) {
       final idData = tracker['identity'] as Map<String, dynamic>;
@@ -221,7 +232,7 @@ class _MapsPageState extends State<MapsPage> {
       final updatedAt =
           loc['updated_at'] ?? loc['received_at'] ?? loc['recorded_at'];
       if (updatedAt is String) {
-        _lastFixAt = DateTime.tryParse(updatedAt)?.toLocal();
+        _trackerFixAt = DateTime.tryParse(updatedAt)?.toLocal();
       }
       if (loc['address'] != null && loc['address'].toString().isNotEmpty) {
         _currentAddress = loc['address'].toString();
@@ -376,81 +387,80 @@ class _MapsPageState extends State<MapsPage> {
     return '$m:$s';
   }
 
-  String get _lastFixAge {
-    final ts = _lastFixAt;
-    if (ts == null) return '';
-    final d = DateTime.now().difference(ts);
-    if (d.inSeconds < 60) return 'baru saja';
-    if (d.inMinutes < 60) return '${d.inMinutes} menit lalu';
-    if (d.inHours < 24) return '${d.inHours} jam lalu';
-    return '${d.inDays} hari lalu';
-  }
-
-  bool get _isLive {
-    final ts = _lastFixAt;
-    return _trackerLocation != null &&
-        ts != null &&
-        DateTime.now().difference(ts).inSeconds < 60 &&
-        _locationState == LocationTrackingState.running;
-  }
-
-  String get _liveLabel {
-    if (_isLive) return 'Live Tracking';
-    if (_lastFixAge.isNotEmpty) return 'Terakhir · $_lastFixAge';
-    return 'Menunggu lokasi';
-  }
-
-  String get _locationHeadline {
-    if (_hasLocation && _lastFixAt != null && !_isLive && _lastFixAge.isNotEmpty) {
-      return 'Lokasi terakhir · $_lastFixAge';
-    }
-    if (_hasLocation && _lastFixAge.isNotEmpty &&
-        (_locationState == LocationTrackingState.failed ||
-         _locationState == LocationTrackingState.gpsDisabled ||
-         _locationState == LocationTrackingState.permissionDenied)) {
-      return 'Lokasi terakhir · $_lastFixAge';
-    }
-    switch (_locationState) {
-      case LocationTrackingState.permissionDenied:
-        return 'Izin lokasi ditolak';
-      case LocationTrackingState.gpsDisabled:
-        return 'GPS nonaktif';
-      case LocationTrackingState.failed:
-        return 'Lokasi gagal dibaca';
-      case LocationTrackingState.acquiring:
-        return 'Mencari lokasi…';
-      case LocationTrackingState.running:
-        if (_trackerLocation == null) return 'Menunggu lokasi diterima server';
-        return _currentAddress.isEmpty ? 'Lokasi terbaru diterima' : _currentAddress;
-      case LocationTrackingState.idle:
-        return _currentAddress.isEmpty ? 'Lokasi belum diketahui' : _currentAddress;
-    }
-  }
+  /// Gangguan lokasi yang harus terlihat di kartu alamat. Status dari server
+  /// (`location_status.state`) dipakai lebih dulu karena layanan lokal bisa
+  /// masih `running` beberapa detik setelah GPS dimatikan.
+  String? get _locationIssue => locationIssueLabel(
+        serverState: _serverLocationState,
+        deviceState: _locationState,
+      );
 
   void _showPeerDetail(Map<String, dynamic> peer) {
-    final name = (peer['identity']?['name'] as String? ?? '').trim();
+    final identity = peer['identity'];
+    final name = (identity is Map ? identity['name'] as String? ?? '' : '').trim();
     final loc = peer['last_location'];
     final lat = loc is Map ? loc['latitude'] : null;
     final lng = loc is Map ? loc['longitude'] : null;
     final updated = loc is Map ? loc['updated_at'] as String? : null;
+    final initials = name.isEmpty
+        ? 'J'
+        : name
+            .split(RegExp(r'\s+'))
+            .where((e) => e.isNotEmpty)
+            .take(2)
+            .map((e) => e[0])
+            .join()
+            .toUpperCase();
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (context) => Padding(
+        key: const Key('peer-detail-sheet'),
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            Text(lat == null || lng == null
-                ? GeoCoordinate.unknownLabel
-                : formatCoordinate(lat, lng)),
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 20,
+                  backgroundColor: const Color(0xFF1F2937),
+                  child: Text(
+                    initials,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    name.isEmpty ? 'Anggota rombongan' : name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              lat == null || lng == null
+                  ? GeoCoordinate.unknownLabel
+                  : formatCoordinate(lat, lng),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
             const SizedBox(height: 4),
-            Text(updated == null ? 'Waktu belum tersedia' : _peerAgeLabel(updated),
-                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+            Text(
+              updated == null ? 'Waktu belum tersedia' : _peerAgeLabel(updated),
+              style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+            ),
           ],
         ),
       ),
@@ -475,18 +485,41 @@ class _MapsPageState extends State<MapsPage> {
         children: [
           const Text('Anggota grup', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF64748B))),
           const SizedBox(height: 6),
-          ...peers.map((p) {
-            final name = (p['identity']['name'] as String? ?? '').trim();
-            final updated = p['last_location']['updated_at'] as String?;
+          ...peers.asMap().entries.map((entry) {
+            final index = entry.key;
+            final p = entry.value;
+            final identity = p['identity'] as Map;
+            final name = (identity['name'] as String? ?? '').trim();
+            final updated = (p['last_location'] as Map)['updated_at'] as String?;
             final age = updated == null ? 'waktu belum tersedia' : _peerAgeLabel(updated);
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Row(children: [
-                const Icon(Icons.person_pin_circle, size: 16, color: Color(0xFF1F2937)),
-                const SizedBox(width: 6),
-                Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
-                Text(age, style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
-              ]),
+            return Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: Key('peer-row-$index'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => _showPeerDetail(p),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: Row(children: [
+                      const Icon(Icons.person_pin_circle, size: 18, color: Color(0xFF1F2937)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          name.isEmpty ? 'Anggota rombongan' : name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      Text(age, style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
+                      const SizedBox(width: 2),
+                      const Icon(Icons.chevron_right_rounded, size: 16, color: Color(0xFF94A3B8)),
+                    ]),
+                  ),
+                ),
+              ),
             );
           }),
         ],
@@ -944,9 +977,14 @@ class _MapsPageState extends State<MapsPage> {
   Widget _buildNormalTopBar() {
     return Row(
       children: [
-        // Chip Profil Jemaah
-        Flexible(
-          child: Container(
+        // Chip Profil Jemaah. `Expanded` + `Align` memberi chip seluruh sisa
+        // lebar setelah dua tombol kanan; `Flexible` + `Spacer` sebelumnya
+        // membagi rata ruang sehingga label penugasan hanya mendapat ~57 px
+        // dan terender "Rombon...".
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
               color: Colors.white,
@@ -988,7 +1026,9 @@ class _MapsPageState extends State<MapsPage> {
                           Flexible(
                             child: Text(
                               _assignmentLabel,
-                              maxLines: 1,
+                              key: const Key('assignment-label'),
+                              maxLines: 2,
+                              softWrap: true,
                               overflow: TextOverflow.ellipsis,
                               style: GoogleFonts.poppins(
                                 fontSize: 11,
@@ -1012,7 +1052,8 @@ class _MapsPageState extends State<MapsPage> {
             ),
           ),
         ),
-        const Spacer(),
+      ),
+        const SizedBox(width: 8),
 
         // Tombol Notifikasi
         _buildTopRoundButton(
@@ -1179,39 +1220,59 @@ class _MapsPageState extends State<MapsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  _locationHeadline,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.poppins(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: _ink,
+          PresenceTicker(
+            builder: (context, now) {
+              final issue = _locationIssue;
+              final live = issue == null &&
+                  isLiveFix(
+                    hasLocation: _trackerLocation != null,
+                    fixAt: _trackerFixAt,
+                    now: now,
+                  );
+              final headline = locationHeadline(
+                issue: issue,
+                deviceState: _locationState,
+                hasLocation: _trackerLocation != null,
+                live: live,
+                address: _currentAddress,
+              );
+              final status = liveStatusLabel(
+                live: live,
+                fixAt: _trackerFixAt,
+                now: now,
+              );
+              // Wrap: status turun ke baris kedua bila tidak muat, sehingga
+              // tidak ada RenderFlex overflow di 360 dp maupun 402 dp.
+              return Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 2,
+                children: [
+                  Text(
+                    headline,
+                    key: const Key('location-headline'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.poppins(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: _ink,
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(
-                  color: _isLive ? _green : _muted,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 4),
-              Text(
-                _liveLabel,
-                style: GoogleFonts.poppins(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: _isLive ? _green : _muted,
-                ),
-              ),
-            ],
+                  Text(
+                    status,
+                    key: const Key('location-status'),
+                    maxLines: 1,
+                    style: GoogleFonts.poppins(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: live ? _green : _muted,
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 2),
           Text(

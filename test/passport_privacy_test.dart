@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:mobile_project_doa_ibu/core/contact_privacy.dart';
 import 'package:mobile_project_doa_ibu/models/muthawwif_models.dart';
 import 'package:mobile_project_doa_ibu/services/travel_api.dart';
 import 'package:mobile_project_doa_ibu/ui/jemaah_services_pages.dart';
@@ -78,6 +79,33 @@ void main() {
     expect(find.text('Tanggal Lahir'), findsNothing);
     expect(find.text('A1234567'), findsNothing);
     expect(find.text('12 Januari 2004'), findsNothing);
+    // Nomor telepon juga PII: muthawwif tidak boleh menerimanya.
+    expect(find.text('Nomor Telepon'), findsNothing);
+    expect(find.text('+62 812 3456 7890'), findsNothing);
+    expect(find.text('Kamar'), findsOneWidget);
+  });
+
+  testWidgets('admin tetap melihat nomor telepon anggota', (tester) async {
+    const member = MuthawwifMemberInfo(
+      id: 101,
+      name: 'Zara Anselma',
+      phone: '+62 812 3456 7890',
+      roomMakkah: '101 (Double)',
+      roomMadinah: '205 (Double)',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MuthawwifMemberDetailPage(
+          member: member,
+          api: _MuthawwifApi(),
+          group: MuthawwifGroupInfo.defaultPreset(),
+          viewerRole: MemberViewerRole.admin,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
     expect(find.text('Nomor Telepon'), findsOneWidget);
     expect(find.text('+62 812 3456 7890'), findsOneWidget);
   });
