@@ -471,6 +471,55 @@ void main() {
 
       expect(find.byKey(const Key('admin-group-marker-2')), findsOneWidget);
     });
+
+    testWidgets('muthawwif tanpa GPS tidak digambar di posisi jemaah',
+        (tester) async {
+      tester.view.physicalSize = const Size(430, 932);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final api = TravelApi(
+        ApiClient(
+          baseUrl: 'http://test.local/api',
+          httpClient: MockClient((request) async {
+            if (request.url.path.contains('/admin/departure-groups')) {
+              return http.Response(
+                '{"status":"success","data":[{"id":3,"name":"Rombongan B",'
+                '"package":{"name":"Paket Umrah"},'
+                '"muthawwif":{"id":9,"name":"Ust. Felix"},'
+                '"members_count":1}]}',
+                200,
+              );
+            }
+            if (request.url.path.contains('/departure-groups/3/tracker')) {
+              return http.Response(
+                '{"status":"success","data":{"members":['
+                '{"identity":{"id":1,"name":"Zara"},'
+                '"last_location":{"latitude":21.4225,"longitude":39.8262}}]}}',
+                200,
+              );
+            }
+            return http.Response('{"status":"success","data":[]}', 200);
+          }),
+        ),
+      );
+
+      await tester.pumpWidget(MaterialApp(home: AdminMapsPage(api: api)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // Cluster tetap ada (dari posisi anggota) ...
+      expect(find.byKey(const Key('admin-group-marker-3')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('admin-group-marker-3')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // ... tetapi marker muthawwif tidak boleh muncul di titik jemaah.
+      expect(find.byType(AdminMuthawwifMarker), findsNothing);
+      expect(find.byKey(const Key('admin-member-marker-1')), findsOneWidget);
+    });
   });
 
   group('F-05 — label grup tidak berulang', () {

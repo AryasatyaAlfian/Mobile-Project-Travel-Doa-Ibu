@@ -524,12 +524,17 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
 
   /// Marker dekoratif (muthawwif) — tidak menangani tap dan berada di bawah
   /// layer marker interaktif.
+  ///
+  /// Hanya digambar bila payload benar-benar memuat posisi muthawwif. Jangan
+  /// memakai centerLatitude di sini: saat muthawwif tidak punya GPS, nilai itu
+  /// adalah rata-rata posisi anggota dan akan menyesatkan (seolah muthawwif
+  /// berada di titik jemaah).
   List<Marker> _buildDecorationMarkers() {
     if (_mode == AdminMapsMode.overview) return const [];
     final group = _selectedGroup;
     if (group == null || !group.hasMuthawwif) return const [];
-    final lat = group.centerLatitude;
-    final lon = group.centerLongitude;
+    final lat = group.muthawwifLat;
+    final lon = group.muthawwifLon;
     if (lat == null || lon == null) return const [];
     return [
       Marker(
