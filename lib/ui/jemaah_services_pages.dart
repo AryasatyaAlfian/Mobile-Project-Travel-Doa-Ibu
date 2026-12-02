@@ -687,6 +687,7 @@ class _DepartureHistoryPageState extends State<DepartureHistoryPage> {
   DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
   bool _loading = true;
   List<Map<String, dynamic>> _groups = const [];
+  int _loadToken = 0;
 
   @override
   void initState() {
@@ -701,20 +702,17 @@ class _DepartureHistoryPageState extends State<DepartureHistoryPage> {
     return '${names[_month.month - 1]} ${_month.year}';
   }
 
+  /// EXTRA-01: filter bulan dikerjakan server lewat `?month=YYYY-MM`.
+  /// Jangan memanggil `getDepartures()` tanpa bulan lalu memfilter di klien —
+  /// backend default-nya bulan berjalan, sehingga bulan lain selalu kosong.
   Future<void> _load() async {
+    final int token = ++_loadToken;
+    final String month = _monthKey;
     setState(() => _loading = true);
-    final groups = await widget.api.getDepartures();
-    final monthShort = _monthLabel.split(' ').first;
-    final yearText = _month.year.toString();
-    final filtered = groups.where((g) {
-      final raw = _text(g['departure_date']);
-      if (raw.isEmpty) return false;
-      if (raw.startsWith(_monthKey)) return true;
-      return raw.contains(monthShort) && raw.contains(yearText);
-    }).toList();
-    if (!mounted) return;
+    final groups = await widget.api.getDepartures(month: month);
+    if (!mounted || token != _loadToken) return;
     setState(() {
-      _groups = filtered;
+      _groups = groups;
       _loading = false;
     });
   }

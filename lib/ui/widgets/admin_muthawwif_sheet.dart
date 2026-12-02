@@ -45,6 +45,12 @@ class _AdminMuthawwifSheetState extends State<AdminMuthawwifSheet> {
     final sosCount = members.where((m) => m.hasActiveSos).length;
     final outOfRadiusCount = members.where((m) => m.isOutOfRadius).length;
 
+    // F-06: jangan tampilkan aksi kontak bila muthawwif tidak ada atau
+    // nomornya tidak tersedia. Tombol nonaktif lebih jujur daripada snackbar
+    // "Nomor tidak tersedia" setelah ditekan.
+    final hasPhone = (group.muthawwifPhone?.trim().isNotEmpty ?? false);
+    final canCallMuthawwif = group.hasMuthawwif && hasPhone;
+
     return Container(
       decoration: const BoxDecoration(
         color: _sheetBg,
@@ -164,9 +170,10 @@ class _AdminMuthawwifSheetState extends State<AdminMuthawwifSheet> {
                 ),
               ),
 
-              // Tombol Call Muthawwif
+              // Tombol Call Muthawwif — nonaktif bila belum ada muthawwif/nomor.
               IconButton(
-                onPressed: widget.onCallMuthawwif,
+                key: const Key('admin-muthawwif-call'),
+                onPressed: canCallMuthawwif ? widget.onCallMuthawwif : null,
                 tooltip: 'Hubungi Muthawwif',
                 icon: Container(
                   padding: const EdgeInsets.all(9),
@@ -175,7 +182,11 @@ class _AdminMuthawwifSheetState extends State<AdminMuthawwifSheet> {
                     shape: BoxShape.circle,
                     border: Border.all(color: Colors.grey.shade300),
                   ),
-                  child: const Icon(Icons.phone_outlined, size: 20, color: _ink),
+                  child: Icon(
+                    Icons.phone_outlined,
+                    size: 20,
+                    color: canCallMuthawwif ? _ink : Colors.grey.shade400,
+                  ),
                 ),
               ),
             ],

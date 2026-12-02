@@ -58,6 +58,7 @@ class AdminJemaahDetailSheet extends StatelessWidget {
 
     final jemaahFirst = member.name.trim().split(' ').first;
     final muthawwifFirst = group.muthawwifDisplayName.replaceAll('Ust.', '').trim().split(' ').first;
+    final canCallMuthawwif = group.hasMuthawwif && (group.muthawwifPhone?.trim().isNotEmpty ?? false);
 
     return Container(
       decoration: const BoxDecoration(
@@ -404,10 +405,11 @@ class AdminJemaahDetailSheet extends StatelessWidget {
                         onTap: onDirections ?? onCallMuthawwif,
                       )
                     : _buildDarkActionButton(
+                        key: const Key('admin-jemaah-call-muthawwif'),
                         icon: Icons.shield_outlined,
                         title: 'Hubungi Mutawwif',
                         subtitle: group.muthawwifDisplayName,
-                        onTap: onCallMuthawwif,
+                        onTap: canCallMuthawwif ? onCallMuthawwif : null,
                       ),
               ),
             ],
@@ -445,56 +447,62 @@ class AdminJemaahDetailSheet extends StatelessWidget {
   }
 
   Widget _buildDarkActionButton({
+    Key? key,
     required IconData icon,
     required String title,
     required String subtitle,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF191614),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          onTap: onTap,
+    final bool enabled = onTap != null;
+    return Opacity(
+      key: key,
+      opacity: enabled ? 1 : 0.55,
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF191614),
           borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-            child: Row(
-              children: [
-                Icon(icon, color: Colors.white, size: 20),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.poppins(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(16),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              child: Row(
+                children: [
+                  Icon(icon, color: Colors.white, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.poppins(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
                         ),
-                      ),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.poppins(
-                          fontSize: 9.5,
-                          color: Colors.grey.shade400,
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.poppins(
+                            fontSize: 9.5,
+                            color: Colors.grey.shade400,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

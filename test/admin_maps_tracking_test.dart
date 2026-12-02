@@ -264,6 +264,7 @@ void main() {
         city: 'Makkah',
         muthawwifId: 1,
         muthawwifName: 'Ust. Ahmad Fauzi',
+        muthawwifPhone: '081200000009',
         totalJemaah: 24,
         safeCount: 23,
         outOfRadiusCount: 0,
