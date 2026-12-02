@@ -106,7 +106,7 @@ class _AdminMuthawwifSheetState extends State<AdminMuthawwifSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      group.muthawwifName,
+                      group.muthawwifDisplayName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.poppins(

@@ -10,6 +10,7 @@ import 'package:mobile_project_doa_ibu/ui/muthawwif/muthawwif_itinerary_page.dar
 import 'package:mobile_project_doa_ibu/ui/muthawwif/muthawwif_member_detail_page.dart';
 import 'package:mobile_project_doa_ibu/ui/muthawwif/muthawwif_member_list_page.dart';
 import 'package:mobile_project_doa_ibu/ui/muthawwif_shell_page.dart';
+import 'support/muthawwif_fixtures.dart';
 
 class MockTravelApi extends TravelApi {
   @override
@@ -204,7 +205,7 @@ void main() {
 
     testWidgets('MuthawwifItineraryPage renders 9 days journey and opens progress dialog', (tester) async {
       final mockApi = MockTravelApi();
-      final group = MuthawwifGroupInfo.defaultPreset();
+      final group = sampleMuthawwifGroup();
 
       await tester.pumpWidget(
         MaterialApp(
@@ -230,7 +231,7 @@ void main() {
 
     testWidgets('MuthawwifGroupDetailPage renders rombongan info', (tester) async {
       final mockApi = MockTravelApi();
-      final group = MuthawwifGroupInfo.defaultPreset();
+      final group = sampleMuthawwifGroup();
 
       await tester.pumpWidget(
         MaterialApp(
@@ -246,7 +247,7 @@ void main() {
 
     testWidgets('MuthawwifMemberListPage renders member list and search', (tester) async {
       final mockApi = MockTravelApi();
-      final group = MuthawwifGroupInfo.defaultPreset();
+      final group = sampleMuthawwifGroup();
 
       await tester.pumpWidget(
         MaterialApp(
@@ -263,7 +264,7 @@ void main() {
 
     testWidgets('MuthawwifMemberDetailPage menampilkan kamar tanpa paspor', (tester) async {
       final mockApi = MockTravelApi();
-      final group = MuthawwifGroupInfo.defaultPreset();
+      final group = sampleMuthawwifGroup();
       final member = MuthawwifMemberInfo(
         id: 1,
         name: 'Zara Anselma',

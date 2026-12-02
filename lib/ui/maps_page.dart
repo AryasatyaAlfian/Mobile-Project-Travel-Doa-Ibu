@@ -129,6 +129,8 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     _loadUserAndTrackerData();
     LocationTrackingService.instance.state.addListener(_onLocationStateChanged);
     LocationTrackingService.instance.lastPosition.addListener(_onPositionUpdated);
+    LocationTrackingService.instance.permissionPermanentlyDenied
+        .addListener(_onPermissionFlagsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeStartLocation());
   }
 
@@ -181,6 +183,11 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     setState(() => _locationState = LocationTrackingService.instance.state.value);
   }
 
+  void _onPermissionFlagsChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
   void _onPositionUpdated() {
     if (!mounted) return;
     final pos = LocationTrackingService.instance.lastPosition.value;
@@ -195,21 +202,71 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _maybeStartLocation() async {
+  Future<void> _maybeStartLocation({bool force = false}) async {
     if (widget.api?.client.token == null || LocationTrackingService.instance.isRunning) return;
+    final service = LocationTrackingService.instance;
+
+    // Hormati deny: rationale tidak muncul lagi sampai user menekan tombol
+    // eksplisit (D1). Bila izin diblokir OS, arahkan ke Settings.
+    if (service.permissionPermanentlyDenied.value) {
+      if (mounted) await _showPermissionSettingsDialog();
+      return;
+    }
+    if (!force && service.permissionPromptDeclined.value) return;
+
     final enable = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Aktifkan lokasi'),
         content: const Text('Lokasi dipakai untuk keselamatan jemaah dan dikirim berkala saat aplikasi aktif atau di background. Anda bisa menghentikannya lewat pengaturan izin Android.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Nanti')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Aktifkan')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Nanti'),
+          ),
+          FilledButton(
+            key: const Key('enable-location-confirm'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Aktifkan'),
+          ),
         ],
       ),
     );
-    if (enable == true && mounted) {
-      await LocationTrackingService.instance.start(widget.api!);
+    if (enable != true || !mounted) return;
+
+    // Satu aksi user = satu permintaan izin.
+    await service.start(widget.api!, userInitiated: true);
+    if (!mounted) return;
+    if (service.permissionPermanentlyDenied.value) {
+      await _showPermissionSettingsDialog();
+    }
+  }
+
+  Future<void> _showPermissionSettingsDialog() async {
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Izin lokasi diblokir'),
+        content: const Text(
+          'Android tidak lagi menampilkan dialog izin. Buka Pengaturan aplikasi '
+          'lalu izinkan Lokasi (Saat menggunakan aplikasi) agar lokasi Anda '
+          'dapat dibagikan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Tutup'),
+          ),
+          FilledButton(
+            key: const Key('open-location-settings'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Buka Pengaturan'),
+          ),
+        ],
+      ),
+    );
+    if (open == true) {
+      await LocationTrackingService.instance.openAppSettings();
     }
   }
 
@@ -218,6 +275,8 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     LocationTrackingService.instance.state.removeListener(_onLocationStateChanged);
     LocationTrackingService.instance.lastPosition.removeListener(_onPositionUpdated);
+    LocationTrackingService.instance.permissionPermanentlyDenied
+        .removeListener(_onPermissionFlagsChanged);
     _sosTimer?.cancel();
     super.dispose();
   }
@@ -1365,6 +1424,31 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
             'Coordinates: $_currentCoords',
             style: GoogleFonts.poppins(fontSize: 10, color: _muted),
           ),
+          if (_locationIssue == 'Izin lokasi ditolak') ...[
+            const SizedBox(height: 2),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                key: const Key('location-permission-action'),
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => _maybeStartLocation(force: true),
+                child: Text(
+                  LocationTrackingService.instance.permissionPermanentlyDenied.value
+                      ? 'Buka Pengaturan izin'
+                      : 'Aktifkan izin lokasi',
+                  style: GoogleFonts.poppins(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: _green,
+                  ),
+                ),
+              ),
+            ),
+          ],
           if (_peerMembers.isNotEmpty) ...[
             const SizedBox(height: 6),
             _buildPeerListCard(),

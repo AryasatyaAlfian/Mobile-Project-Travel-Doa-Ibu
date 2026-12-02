@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/group_label.dart';
 import '../../models/admin_tracking_models.dart';
 
 /// Modal Alert Pop-up Darurat ketika jemaah pertama kali mengaktifkan SOS (Gambar 2).
@@ -115,7 +116,8 @@ class AdminSosAlertDialog extends StatelessWidget {
                 children: [
                   _buildDetailRow(
                     icon: Icons.people_outline_rounded,
-                    text: 'Rombongan ${alert.groupName} · ${alert.muthawwifName}',
+                    text:
+                        '${groupDisplayLabel(alert.groupName)} · ${alert.muthawwifName ?? 'Belum ada muthawwif'}',
                   ),
                   const SizedBox(height: 12),
                   _buildDetailRow(

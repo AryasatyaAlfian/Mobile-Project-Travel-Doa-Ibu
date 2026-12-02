@@ -203,7 +203,7 @@ void main() {
 
     final service = LocationTrackingService.forTest(
       serviceEnabled: () async => serviceEnabled,
-      ensurePermissions: () async => true,
+      permissionAccess: ({required bool request}) async => LocationPermissionState.allowed,
       serviceStatusStream: () => serviceStatus.stream,
       positionStream: (_) {
         final controller = StreamController<Position>.broadcast();
@@ -257,7 +257,7 @@ void main() {
 
     final service = LocationTrackingService.forTest(
       serviceEnabled: () async => true,
-      ensurePermissions: () async => true,
+      permissionAccess: ({required bool request}) async => LocationPermissionState.allowed,
       serviceStatusStream: () => serviceStatus.stream,
       positionStream: (_) {
         final controller = StreamController<Position>.broadcast();

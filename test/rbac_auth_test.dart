@@ -121,7 +121,18 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       final client = ApiClient(
-        httpClient: MockClient((_) async => http.Response('{}', 200)),
+        httpClient: MockClient((request) async {
+          // F-01: home muthawwif tidak lagi memakai preset fiktif, jadi
+          // navigation test harus menyediakan grup nyata dari backend.
+          if (request.url.path.contains('/departures')) {
+            return http.Response(
+              '{"status":"success","data":[{"id":1,"name":"Rombongan A",'
+              '"code":"AGR-12","members_count":2}]}',
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        }),
         baseUrl: 'http://test',
       );
       client.token = 'test_token';

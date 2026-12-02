@@ -7,6 +7,7 @@ import 'package:mobile_project_doa_ibu/services/travel_api.dart';
 import 'package:mobile_project_doa_ibu/ui/jemaah_services_pages.dart';
 import 'package:mobile_project_doa_ibu/ui/muthawwif/muthawwif_member_detail_page.dart';
 import 'package:mobile_project_doa_ibu/ui/muthawwif/muthawwif_member_list_page.dart';
+import 'support/muthawwif_fixtures.dart';
 
 class _MuthawwifApi extends TravelApi {
   @override
@@ -69,7 +70,7 @@ void main() {
         home: MuthawwifMemberDetailPage(
           member: member,
           api: _MuthawwifApi(),
-          group: MuthawwifGroupInfo.defaultPreset(),
+          group: sampleMuthawwifGroup(),
         ),
       ),
     );
@@ -99,7 +100,7 @@ void main() {
         home: MuthawwifMemberDetailPage(
           member: member,
           api: _MuthawwifApi(),
-          group: MuthawwifGroupInfo.defaultPreset(),
+          group: sampleMuthawwifGroup(),
           viewerRole: MemberViewerRole.admin,
         ),
       ),
@@ -117,7 +118,7 @@ void main() {
         MaterialApp(
           home: MuthawwifMemberListPage(
             api: _MuthawwifApi(),
-            group: MuthawwifGroupInfo.defaultPreset(),
+            group: sampleMuthawwifGroup(),
           ),
         ),
       );

@@ -81,7 +81,10 @@ class AdminSosAlert {
   final String jemaahName;
   final String? phone;
   final String groupName;
-  final String muthawwifName;
+
+  /// Null bila grup tidak punya muthawwif — UI menampilkan
+  /// "Belum ada muthawwif", bukan nama karangan.
+  final String? muthawwifName;
   final String? muthawwifPhone;
   final String locationText;
   final double? latitude;
@@ -162,7 +165,9 @@ class AdminSosAlert {
       jemaahName: (reporter['name'] as String?) ?? 'Jemaah',
       phone: reporter['phone'] as String?,
       groupName: groupName,
-      muthawwifName: fallbackMuthawwif ?? 'Ust. Ahmad Fauzi',
+      muthawwifName: (fallbackMuthawwif?.trim().isEmpty ?? true)
+          ? null
+          : fallbackMuthawwif!.trim(),
       muthawwifPhone: fallbackMuthawwifPhone,
       locationText: locText,
       latitude: lat,
@@ -216,6 +221,39 @@ class AdminTrackingMember {
     if (d.inHours < 24) return '${d.inHours} jam lalu';
     return '${d.inDays} hari lalu';
   }
+
+  /// Ambang "Live" yang sama dengan kartu peta jemaah (60 detik).
+  static const Duration liveThreshold = Duration(seconds: 60);
+
+  /// True hanya bila fix lokasi masih segar; koordinat lama tidak boleh
+  /// berlabel "Live" (F-03).
+  bool isLiveAt(DateTime now) {
+    final ts = updatedAt;
+    if (ts == null) return false;
+    return now.difference(ts.toLocal()) < liveThreshold;
+  }
+
+  /// Label status lokasi untuk detail admin: "Live" atau
+  /// "Lokasi terakhir · X lalu".
+  String liveStatusAt(DateTime now) {
+    final ts = updatedAt;
+    if (ts == null) return 'Lokasi terakhir · waktu tidak diketahui';
+    final age = now.difference(ts.toLocal());
+    if (age < liveThreshold) return 'Live';
+    String ageLabel;
+    if (age.inMinutes < 60) {
+      ageLabel = '${age.inMinutes} menit lalu';
+    } else if (age.inHours < 24) {
+      ageLabel = '${age.inHours} jam lalu';
+    } else {
+      ageLabel = '${age.inDays} hari lalu';
+    }
+    return 'Lokasi terakhir · $ageLabel';
+  }
+
+  bool get isLive => isLiveAt(DateTime.now());
+
+  String get liveStatusLabel => liveStatusAt(DateTime.now());
 
   /// Apakah anggota memiliki koordinat lokasi yang valid.
   bool get hasLocation => latitude != null && longitude != null;
@@ -278,7 +316,9 @@ class AdminDepartureGroupTrack {
   final String packageName; // misal: "Umrah Plus Turki"
   final String city; // "Makkah", "Madinah", "Istanbul"
   final int muthawwifId;
-  final String muthawwifName;
+
+  /// Null bila grup belum punya muthawwif (backend `muthawwif: null`).
+  final String? muthawwifName;
   final String? muthawwifPhone;
   final double? muthawwifLat;
   final double? muthawwifLon;
@@ -305,18 +345,61 @@ class AdminDepartureGroupTrack {
     this.members = const [],
   });
 
-  /// Inisial muthawwif untuk avatar map/sheet.
+  /// Inisial muthawwif untuk avatar map/sheet. "?" bila belum ada muthawwif.
   String get muthawwifInitials {
-    final parts = muthawwifName.replaceAll('Ust.', '').trim().split(RegExp(r'\s+'));
-    if (parts.isEmpty) return 'U';
+    final name = muthawwifName?.replaceAll('Ust.', '').trim() ?? '';
+    if (name.isEmpty) return '?';
+    final parts = name.split(RegExp(r'\s+'));
     if (parts.length == 1) return parts[0].substring(0, math.min(2, parts[0].length)).toUpperCase();
     return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
   }
 
-  /// Koordinat tengah cluster: hanya posisi muthawwif dari payload.
+  bool get hasMuthawwif => (muthawwifName?.trim() ?? '').isNotEmpty;
+
+  String get muthawwifDisplayName {
+    final value = muthawwifName?.trim() ?? '';
+    return value.isEmpty ? 'Belum ada muthawwif' : value;
+  }
+
+  /// Koordinat tengah cluster: posisi muthawwif bila ada, selain itu
+  /// rata-rata posisi anggota yang punya koordinat (F-04).
+  ///
+  /// Grup tanpa muthawwif tetap bisa tampil di overview selama minimal satu
+  /// anggota punya lokasi. Tidak ada fallback ke Ka'bah: grup tanpa koordinat
+  /// sama sekali tetap tidak digambar.
+  double? get clusterLatitude {
+    final muthLat = muthawwifLat;
+    if (muthLat != null && muthawwifLon != null) return muthLat;
+    final points = members
+        .where((m) => m.latitude != null && m.longitude != null)
+        .toList();
+    if (points.isEmpty) return null;
+    var sum = 0.0;
+    for (final m in points) {
+      sum += m.latitude!;
+    }
+    return sum / points.length;
+  }
+
+  double? get clusterLongitude {
+    final muthLon = muthawwifLon;
+    if (muthLon != null && muthawwifLat != null) return muthLon;
+    final points = members
+        .where((m) => m.latitude != null && m.longitude != null)
+        .toList();
+    if (points.isEmpty) return null;
+    var sum = 0.0;
+    for (final m in points) {
+      sum += m.longitude!;
+    }
+    return sum / points.length;
+  }
+
+  /// Koordinat tengah grup untuk peta: muthawwif bila ada, selain itu
+  /// rata-rata posisi anggota (lihat [clusterLatitude]).
   /// Tidak ada fallback ke titik Ka'bah — pemanggil wajib menangani null.
-  double? get centerLatitude => muthawwifLat;
-  double? get centerLongitude => muthawwifLon;
+  double? get centerLatitude => clusterLatitude;
+  double? get centerLongitude => clusterLongitude;
 
   AdminDepartureGroupTrack copyWithMembers({
     required List<AdminTrackingMember> members,

@@ -28,7 +28,10 @@ class MuthawwifGroupInfo {
   final String airline;
   final String hotelMakkah;
   final String hotelMadinah;
-  final String muthawwifName;
+
+  /// Null bila grup belum punya muthawwif di backend. UI wajib menampilkan
+  /// "Belum ada muthawwif" — jangan pernah mengarang nama orang.
+  final String? muthawwifName;
   final String? muthawwifPhone;
   final String? muthawwifWhatsapp;
   final int membersCount;
@@ -36,54 +39,72 @@ class MuthawwifGroupInfo {
   final int outOfRadiusCount;
   final int sosActiveCount;
 
+  /// Nama muthawwif yang aman ditampilkan (tanpa fallback fiktif).
+  String get muthawwifDisplayName {
+    final value = muthawwifName?.trim() ?? '';
+    return value.isEmpty ? 'Belum ada muthawwif' : value;
+  }
+
+  bool get hasMuthawwif => (muthawwifName?.trim() ?? '').isNotEmpty;
+
+  /// Inisial muthawwif; "—" bila grup belum punya muthawwif.
+  String get muthawwifInitials {
+    final name = muthawwifName?.replaceAll('Ust.', '').trim() ?? '';
+    if (name.isEmpty) return '—';
+    final parts = name.split(RegExp(r'\s+'));
+    if (parts.length == 1) {
+      return parts.first.substring(0, parts.first.length >= 2 ? 2 : 1).toUpperCase();
+    }
+    return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+  }
+
+
   factory MuthawwifGroupInfo.fromBackend({
     required Map<String, dynamic> groupData,
     String? fallbackMuthawwifName,
     String? fallbackMuthawwifPhone,
   }) {
-    final name = (groupData['name'] as String?) ?? 'Rombongan Umrah Reguler';
-    final code = groupData['code'] as String? ?? (name.contains('-') ? name.split(' ').first : 'AGR-12');
-    final depDate = groupData['departure_date'] as String? ?? '12 Januari 2027';
-    final retDate = groupData['return_date'] as String? ?? '20 Januari 2027';
-    final count = groupData['members_count'] as int? ?? (groupData['members'] as List?)?.length ?? 24;
+    // Tidak ada nilai karangan: field yang tidak dikirim backend dibiarkan
+    // sebagai label netral ("Belum ditentukan"), bukan tanggal/hotel fiktif.
+    String textOr(String key, String fallback) {
+      final value = (groupData[key] as String?)?.trim() ?? '';
+      return value.isEmpty ? fallback : value;
+    }
+
+    final rawName = (groupData['name'] as String?)?.trim() ?? '';
+    final name = rawName.isEmpty ? 'Grup tanpa nama' : rawName;
+    final code = textOr('code', '-');
+    final muthawwif = groupData['muthawwif'] as Map<String, dynamic>?;
+    final muthName = (muthawwif?['name'] as String?)?.trim();
+    final muthPhone = (muthawwif?['phone'] as String?)?.trim();
+    final count = groupData['members_count'] as int? ??
+        (groupData['members'] as List?)?.length ??
+        0;
 
     return MuthawwifGroupInfo(
-      id: groupData['id'] as int? ?? 1,
+      id: groupData['id'] as int? ?? 0,
       name: name,
       code: code,
-      departureDate: depDate,
-      returnDate: retDate,
-      durationDays: groupData['duration_days'] as int? ?? 9,
-      airline: groupData['airline'] as String? ?? 'Garuda Indonesia (GA-980)',
-      hotelMakkah: groupData['hotel_makkah'] as String? ?? 'Anjum Hotel Makkah',
-      hotelMadinah: groupData['hotel_madinah'] as String? ?? 'Dar Al Iman Madinah',
-      muthawwifName: groupData['muthawwif']?['name'] as String? ?? fallbackMuthawwifName ?? 'Ust. Ahmad Fadli, Lc.',
-      muthawwifPhone: groupData['muthawwif']?['phone'] as String? ?? fallbackMuthawwifPhone ?? '+62 812 3456 7890',
+      departureDate: textOr('departure_date', 'Belum ditentukan'),
+      returnDate: textOr('return_date', 'Belum ditentukan'),
+      durationDays: groupData['duration_days'] as int? ?? 0,
+      airline: textOr('airline', 'Belum ditentukan'),
+      hotelMakkah: textOr('hotel_makkah', 'Belum ditentukan'),
+      hotelMadinah: textOr('hotel_madinah', 'Belum ditentukan'),
+      muthawwifName: (muthName == null || muthName.isEmpty)
+          ? ((fallbackMuthawwifName?.trim().isEmpty ?? true)
+              ? null
+              : fallbackMuthawwifName!.trim())
+          : muthName,
+      muthawwifPhone: (muthPhone == null || muthPhone.isEmpty)
+          ? fallbackMuthawwifPhone
+          : muthPhone,
       muthawwifWhatsapp: groupData['whatsapp_group_url'] as String?,
       membersCount: count,
-      safeCount: 22,
-      outOfRadiusCount: 2,
-      sosActiveCount: 0,
-    );
-  }
-
-  static MuthawwifGroupInfo defaultPreset({String? muthawwifName, String? muthawwifPhone}) {
-    return MuthawwifGroupInfo(
-      id: 1,
-      name: 'Rombongan Umrah Reguler Januari 2027',
-      code: 'AGR-12',
-      departureDate: '12 Januari 2027',
-      returnDate: '20 Januari 2027',
-      durationDays: 9,
-      airline: 'Garuda Indonesia (GA-980)',
-      hotelMakkah: 'Anjum Hotel Makkah',
-      hotelMadinah: 'Dar Al Iman Madinah',
-      muthawwifName: muthawwifName ?? 'Ust. Ahmad Fadli, Lc.',
-      muthawwifPhone: muthawwifPhone ?? '+62 812 3456 7890',
-      muthawwifWhatsapp: 'https://wa.me/6281234567890',
-      membersCount: 24,
-      safeCount: 22,
-      outOfRadiusCount: 2,
+      // Hitungan aman/luar radius hanya boleh berasal dari data tracker;
+      // model ini tidak mengarang 22/2 seperti preset demo.
+      safeCount: 0,
+      outOfRadiusCount: 0,
       sosActiveCount: 0,
     );
   }

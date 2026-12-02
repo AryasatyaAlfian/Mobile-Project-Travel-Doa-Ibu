@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../core/group_label.dart';
 import '../models/models.dart';
 import '../services/travel_api.dart';
 import 'widgets/maps_canvas_view.dart';
@@ -54,11 +55,14 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
   String? _bearing;
   bool? _isSafeRadius;
 
+  String get _muthawwifDisplayName =>
+      _muthawwifName.trim().isEmpty ? 'Belum ada muthawwif' : _muthawwifName;
+
   @override
   void initState() {
     super.initState();
-    _muthawwifName = widget.muthawwif?.name ?? 'Ust. Ahmad Fauzi';
-    _muthawwifPhone = widget.muthawwif?.phone ?? '081234567890';
+    _muthawwifName = widget.muthawwif?.name ?? '';
+    _muthawwifPhone = widget.muthawwif?.phone ?? '';
     _groupId = widget.groupId;
     _computeMetrics();
     _loadMuthawwifData();
@@ -199,10 +203,13 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
 
   void _callMuthawwif() {
     ScaffoldMessenger.of(context).clearSnackBars();
+    final phone = _muthawwifPhone.trim().isEmpty
+        ? 'Nomor belum tersedia'
+        : _muthawwifPhone;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Menghubungi $_muthawwifName ($_muthawwifPhone)...',
+          'Menghubungi $_muthawwifDisplayName ($phone)...',
           style: GoogleFonts.poppins(fontSize: 13),
         ),
         backgroundColor: const Color(0xFF2563EB),
@@ -485,7 +492,7 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  _muthawwifName,
+                                  _muthawwifDisplayName,
                                   style: GoogleFonts.poppins(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w700,
@@ -515,7 +522,7 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
                                     const SizedBox(width: 6),
                                     Flexible(
                                       child: Text(
-                                        'Rombongan $_groupId',
+                                        groupDisplayLabel(_groupId),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: GoogleFonts.poppins(
@@ -695,7 +702,7 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
                                     Text('Mutawaf',
                                         style: GoogleFonts.poppins(fontSize: 10, color: _muted)),
                                     Text(
-                                      _muthawwifName.split(' ').first,
+                                      _muthawwifDisplayName.split(' ').first,
                                       style: GoogleFonts.poppins(
                                           fontSize: 12, fontWeight: FontWeight.w700, color: _ink),
                                     ),

@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../core/coordinates.dart';
+import '../../core/group_label.dart';
 import '../../models/admin_tracking_models.dart';
 import '../../services/travel_api.dart';
 import '../widgets/admin_jemaah_detail_sheet.dart';
@@ -671,7 +672,7 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                             const SizedBox(width: 8),
                             Flexible(
                               child: Text(
-                                'Rombongan ${group.code}',
+                                groupDisplayLabel(group.code),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: GoogleFonts.poppins(

@@ -12,6 +12,7 @@ import 'package:mobile_project_doa_ibu/ui/profile_page.dart';
 import 'package:mobile_project_doa_ibu/ui/widgets/floating_nav_metrics.dart';
 import 'package:mobile_project_doa_ibu/ui/widgets/maps_canvas_view.dart';
 import 'package:mobile_project_doa_ibu/ui/widgets/tracker_freshness.dart';
+import 'support/muthawwif_fixtures.dart';
 
 /// API palsu: getTracker mengembalikan payload apa adanya tanpa HTTP.
 class _FakeApi extends TravelApi {
@@ -447,7 +448,7 @@ void main() {
         home: MuthawwifMemberDetailPage(
           api: _FakeApi(_trackerPayload(updatedAtIso: _iso(Duration.zero))),
           member: member,
-          group: MuthawwifGroupInfo.defaultPreset(),
+          group: sampleMuthawwifGroup(),
         ),
       ));
       await _pumpFrames(tester);
@@ -466,7 +467,7 @@ void main() {
         home: MuthawwifMemberDetailPage(
           api: _FakeApi(_trackerPayload(updatedAtIso: _iso(Duration.zero))),
           member: member,
-          group: MuthawwifGroupInfo.defaultPreset(),
+          group: sampleMuthawwifGroup(),
           viewerRole: MemberViewerRole.admin,
         ),
       ));

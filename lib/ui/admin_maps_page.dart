@@ -7,6 +7,7 @@ import '../models/admin_tracking_models.dart';
 import '../services/travel_api.dart';
 import 'widgets/admin_group_list_sheet.dart';
 import 'widgets/admin_jemaah_detail_sheet.dart';
+import 'widgets/admin_map_markers.dart';
 import 'widgets/admin_muthawwif_sheet.dart';
 import 'widgets/admin_sos_alert_dialog.dart';
 
@@ -94,7 +95,7 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
         final pkg = g['package'] as Map<String, dynamic>?;
         final pkgName = (pkg?['name'] as String?) ?? 'Paket Umrah';
         final muth = g['muthawwif'] as Map<String, dynamic>?;
-        final muthName = (muth?['name'] as String?) ?? 'Ust. Ahmad Fauzi';
+        final muthName = (muth?['name'] as String?)?.trim();
         final muthPhone = muth?['phone'] as String?;
         final memberCount = (g['members_count'] as num?)?.toInt() ?? 0;
 
@@ -181,7 +182,7 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
         final query = _searchQuery.toLowerCase();
         final matchGroup = g.code.toLowerCase().contains(query) ||
             g.packageName.toLowerCase().contains(query) ||
-            g.muthawwifName.toLowerCase().contains(query);
+            (g.muthawwifName ?? '').toLowerCase().contains(query);
         final matchMember = g.members.any((m) => m.name.toLowerCase().contains(query));
         return matchGroup || matchMember;
       }
@@ -228,7 +229,10 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
           _contactPerson(alert.jemaahName, alert.phone ?? 'Nomor tidak tersedia');
         },
         onCallMuthawwif: () {
-          _contactPerson(alert.muthawwifName, alert.muthawwifPhone ?? 'Nomor muthawwif');
+          _contactPerson(
+            alert.muthawwifName ?? 'Belum ada muthawwif',
+            alert.muthawwifPhone ?? 'Nomor tidak tersedia',
+          );
         },
       ),
     );
@@ -385,9 +389,17 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
                   ],
                 ),
 
-              // Marker Layers
+              // Marker Layers.
+              // Dekorasi (muthawwif, tanpa tap) lebih dulu; marker interaktif
+              // di layer TERAKHIR agar menang hit-test (Stack menguji child
+              // terakhir lebih dulu).
               MarkerLayer(
-                markers: _buildMapMarkers(),
+                key: const Key('admin-marker-layer-decoration'),
+                markers: _buildDecorationMarkers(),
+              ),
+              MarkerLayer(
+                key: const Key('admin-marker-layer-interactive'),
+                markers: _buildInteractiveMarkers(),
               ),
             ],
           ),
@@ -460,248 +472,46 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
     );
   }
 
-  List<Marker> _buildMapMarkers() {
+  /// Marker yang bisa di-tap: cluster grup (overview) atau anggota
+  /// (detail). Diletakkan di MarkerLayer paling atas agar tidak tertutup
+  /// layer dekoratif/peta — pola yang sama dengan perbaikan D-5a.
+  List<Marker> _buildInteractiveMarkers() {
     final List<Marker> markers = [];
 
     if (_mode == AdminMapsMode.overview) {
-      // Cluster Bubbles (Gambar 1)
       for (final g in _filteredGroups) {
         final lat = g.centerLatitude;
         final lon = g.centerLongitude;
         if (lat == null || lon == null) continue;
-
-        Color bubbleColor = const Color(0xFF7E57C2); // default ungu
-        bool showExclamation = false;
-        String badgeText = '';
-
-        if (g.sosCount > 0) {
-          bubbleColor = _sosRed;
-          showExclamation = true;
-        } else if (g.outOfRadiusCount > 0) {
-          bubbleColor = const Color(0xFFE5B869);
-          badgeText = '${g.outOfRadiusCount}';
-        }
 
         markers.add(
           Marker(
             point: LatLng(lat, lon),
             width: 96,
             height: 82,
-            child: GestureDetector(
+            child: AdminGroupClusterMarker(
+              group: g,
               onTap: () => _selectGroup(g),
-              child: Column(
-                children: [
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: bubbleColor,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2),
-                          boxShadow: [
-                            BoxShadow(
-                              color: bubbleColor.withValues(alpha: 0.35),
-                              blurRadius: 10,
-                              spreadRadius: 2,
-                            ),
-                          ],
-                        ),
-                        child: Center(
-                          child: Text(
-                            '${g.totalJemaah}',
-                            style: GoogleFonts.poppins(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (showExclamation)
-                        Positioned(
-                          top: -3,
-                          right: -3,
-                          child: Container(
-                            width: 16,
-                            height: 16,
-                            decoration: const BoxDecoration(
-                              color: _sosRed,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Center(
-                              child: Text(
-                                '!',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ),
-                        )
-                      else if (badgeText.isNotEmpty)
-                        Positioned(
-                          top: -3,
-                          right: -3,
-                          child: Container(
-                            width: 16,
-                            height: 16,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFE65100),
-                              shape: BoxShape.circle,
-                            ),
-                            child: Center(
-                              child: Text(
-                                badgeText,
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(8),
-                      boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4)],
-                    ),
-                    child: Text(
-                      g.code,
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.poppins(fontSize: 9.5, fontWeight: FontWeight.w700, color: _ink),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ),
         );
       }
     } else {
-      // Muthawwif & Jemaah Marker (Gambar 3 & 4)
       final group = _selectedGroup;
       if (group != null) {
-        // Marker Muthawwif (hanya bila posisi muthawwif tersedia)
-        if (group.centerLatitude != null && group.centerLongitude != null) {
-          markers.add(
-            Marker(
-              point: LatLng(group.centerLatitude!, group.centerLongitude!),
-            width: 120,
-            height: 74,
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF4CAF50),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.shield_rounded, size: 10, color: Colors.white),
-                      const SizedBox(width: 3),
-                      Flexible(
-                        child: Text(
-                        group.muthawwifName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.poppins(fontSize: 9, fontWeight: FontWeight.w700, color: Colors.white),
-                      ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE8F5E9),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFF4CAF50), width: 2),
-                  ),
-                  child: Center(
-                    child: Text(
-                      group.muthawwifInitials,
-                      style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w800, color: const Color(0xFF2E7D32)),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          );
-        }
-
-        // Marker Tiap Jemaah
+        // Marker tiap jemaah. Ukuran 56×56 memberi area tap lebih besar dari
+        // lingkaran 28 px; child memakai SizedBox.expand + opaque.
         for (final m in group.members) {
           if (m.latitude == null || m.longitude == null) continue;
-
-          Color badgeColor = Colors.grey.shade400;
-          if (m.hasActiveSos) {
-            badgeColor = _sosRed;
-          } else if (m.isOutOfRadius) {
-            badgeColor = const Color(0xFFE65100);
-          }
-
-          final bool isSelected = _selectedMember?.id == m.id;
-
           markers.add(
             Marker(
               point: LatLng(m.latitude!, m.longitude!),
-              width: 50,
-              height: 50,
-              child: GestureDetector(
+              width: 56,
+              height: 56,
+              child: AdminMemberMarker(
+                member: m,
+                selected: _selectedMember?.id == m.id,
                 onTap: () => _selectMember(m),
-                child: Column(
-                  children: [
-                    Container(
-                      width: isSelected ? 34 : 28,
-                      height: isSelected ? 34 : 28,
-                      decoration: BoxDecoration(
-                        color: badgeColor,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: isSelected ? 2.5 : 1.5),
-                        boxShadow: isSelected
-                            ? [BoxShadow(color: badgeColor.withValues(alpha: 0.5), blurRadius: 10, spreadRadius: 2)]
-                            : null,
-                      ),
-                      child: Center(
-                        child: Text(
-                          m.initials,
-                          style: TextStyle(
-                            fontSize: isSelected ? 11 : 9.5,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (m.hasActiveSos)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: _sosRed,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: const Text('SOS', style: TextStyle(fontSize: 8, fontWeight: FontWeight.w800, color: Colors.white)),
-                      ),
-                  ],
-                ),
               ),
             ),
           );
@@ -710,6 +520,25 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
     }
 
     return markers;
+  }
+
+  /// Marker dekoratif (muthawwif) — tidak menangani tap dan berada di bawah
+  /// layer marker interaktif.
+  List<Marker> _buildDecorationMarkers() {
+    if (_mode == AdminMapsMode.overview) return const [];
+    final group = _selectedGroup;
+    if (group == null || !group.hasMuthawwif) return const [];
+    final lat = group.centerLatitude;
+    final lon = group.centerLongitude;
+    if (lat == null || lon == null) return const [];
+    return [
+      Marker(
+        point: LatLng(lat, lon),
+        width: 120,
+        height: 74,
+        child: AdminMuthawwifMarker(group: group),
+      ),
+    ];
   }
 
   Widget _buildFloatingSearchBar() {
@@ -1023,8 +852,8 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
           onSelectMember: _selectMember,
           onCallMuthawwif: () {
             _contactPerson(
-              _selectedGroup!.muthawwifName,
-              _selectedGroup!.muthawwifPhone ?? 'Nomor muthawwif',
+              _selectedGroup!.muthawwifDisplayName,
+              _selectedGroup!.muthawwifPhone ?? 'Nomor tidak tersedia',
             );
           },
         );
@@ -1044,8 +873,8 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
           },
           onCallMuthawwif: () {
             _contactPerson(
-              _selectedGroup!.muthawwifName,
-              _selectedGroup!.muthawwifPhone ?? 'Nomor muthawwif',
+              _selectedGroup!.muthawwifDisplayName,
+              _selectedGroup!.muthawwifPhone ?? 'Nomor tidak tersedia',
             );
           },
         );

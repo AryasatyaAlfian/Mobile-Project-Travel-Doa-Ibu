@@ -16,6 +16,25 @@ enum LocationTrackingState {
   failed,
 }
 
+/// Hasil pemeriksaan izin lokasi tanpa/ dengan dialog sistem.
+class LocationPermissionState {
+  const LocationPermissionState({
+    required this.granted,
+    this.permanentlyDenied = false,
+  });
+
+  final bool granted;
+
+  /// Android menandai "Don't allow" berulang sebagai USER_FIXED: dialog tidak
+  /// akan muncul lagi sampai pengguna membukanya lewat Settings.
+  final bool permanentlyDenied;
+
+  static const allowed = LocationPermissionState(granted: true);
+  static const refused = LocationPermissionState(granted: false);
+  static const blocked =
+      LocationPermissionState(granted: false, permanentlyDenied: true);
+}
+
 /// Mengelola izin, pembacaan GPS, dan pengiriman lokasi berkala.
 ///
 /// Stream memakai foreground notification Android; saat aplikasi di background
@@ -29,26 +48,34 @@ enum LocationTrackingState {
 class LocationTrackingService with WidgetsBindingObserver {
   LocationTrackingService._()
       : _serviceEnabledCheck = _defaultServiceEnabledCheck,
-        _ensurePermissions = _defaultEnsurePermissions,
+        _permissionAccess = _defaultPermissionAccess,
+        _openSettings = _defaultOpenSettings,
         _serviceStatusStreamFactory = _defaultServiceStatusStream,
         _positionStreamFactory = _defaultPositionStream,
         _reportStatus = null,
-        retryBaseDelay = const Duration(seconds: 5);
+        _requestAuxiliaryPermissions = true,
+        retryBaseDelay = const Duration(seconds: 5),
+        permissionPromptDebounce = const Duration(seconds: 2);
 
   /// Konstruktor untuk unit test: seluruh akses platform di-inject.
   @visibleForTesting
   LocationTrackingService.forTest({
     required Future<bool> Function() serviceEnabled,
-    required Future<bool> Function() ensurePermissions,
+    required Future<LocationPermissionState> Function({required bool request})
+        permissionAccess,
     required Stream<ServiceStatus> Function() serviceStatusStream,
     required Stream<Position> Function(LocationSettings settings) positionStream,
     required Future<void> Function(String state) reportStatus,
+    Future<bool> Function()? openSettings,
     this.retryBaseDelay = const Duration(milliseconds: 10),
+    this.permissionPromptDebounce = const Duration(milliseconds: 10),
   })  : _serviceEnabledCheck = serviceEnabled,
-        _ensurePermissions = ensurePermissions,
+        _permissionAccess = permissionAccess,
+        _openSettings = openSettings ?? _defaultOpenSettings,
         _serviceStatusStreamFactory = serviceStatusStream,
         _positionStreamFactory = positionStream,
-        _reportStatus = reportStatus;
+        _reportStatus = reportStatus,
+        _requestAuxiliaryPermissions = false;
 
   static final LocationTrackingService instance = LocationTrackingService._();
 
@@ -61,12 +88,31 @@ class LocationTrackingService with WidgetsBindingObserver {
   final ValueNotifier<DateTime?> lastServerAt = ValueNotifier<DateTime?>(null);
 
   final Future<bool> Function() _serviceEnabledCheck;
-  final Future<bool> Function() _ensurePermissions;
+  final Future<LocationPermissionState> Function({required bool request})
+      _permissionAccess;
+  final Future<bool> Function() _openSettings;
   final Stream<ServiceStatus> Function() _serviceStatusStreamFactory;
   final Stream<Position> Function(LocationSettings settings) _positionStreamFactory;
   final Future<void> Function(String state)? _reportStatus;
+  final bool _requestAuxiliaryPermissions;
 
   final Duration retryBaseDelay;
+
+  /// Jeda minimum antar-dialog izin. Satu aksi user = satu permintaan; dialog
+  /// yang tertutup tidak boleh langsung memicu dialog baru.
+  final Duration permissionPromptDebounce;
+
+  /// True bila OS sudah memblokir dialog (USER_FIXED). UI harus mengarahkan
+  /// ke Settings, bukan meminta ulang.
+  final ValueNotifier<bool> permissionPermanentlyDenied = ValueNotifier<bool>(false);
+
+  /// True setelah user menolak/menutup dialog — dipakai UI agar tidak
+  /// menampilkan rationale berulang tanpa aksi eksplisit.
+  final ValueNotifier<bool> permissionPromptDeclined = ValueNotifier<bool>(false);
+
+  /// Jumlah dialog izin yang benar-benar dibuka (untuk test D1).
+  @visibleForTesting
+  int permissionRequestCount = 0;
 
   StreamSubscription<Position>? _subscription;
   StreamSubscription<ServiceStatus>? _serviceSubscription;
@@ -75,41 +121,124 @@ class LocationTrackingService with WidgetsBindingObserver {
   bool _started = false;
   bool _starting = false;
   bool _pendingAcquire = false;
+  bool _pendingUserInitiated = false;
   int _generation = 0;
   int _retryAttempt = 0;
   DateTime? _lastAttempt;
   bool _observingLifecycle = false;
 
+  bool _permissionGranted = false;
+  bool _permissionPromptInFlight = false;
+  DateTime? _lastPermissionPromptAt;
+  bool _reportedPermissionDenied = false;
+  bool _auxPermissionsRequested = false;
+
   bool get isRunning => _subscription != null;
 
-  Future<bool> requestPermissions() async {
-    final service = await Permission.location.serviceStatus;
-    if (!service.isEnabled) {
-      state.value = LocationTrackingState.gpsDisabled;
-      return false;
-    }
-    var status = await Permission.location.status;
-    if (!status.isGranted) status = await Permission.location.request();
-    if (!status.isGranted) {
-      state.value = LocationTrackingState.permissionDenied;
-      return false;
-    }
-    // Android 10+ memisahkan izin background; jangan paksa bila ditolak.
-    if (await Permission.locationAlways.isDenied) {
-      await Permission.locationAlways.request();
-    }
-    if (await Permission.notification.isDenied) {
-      await Permission.notification.request();
-    }
-    return true;
+  /// Dipanggil hanya oleh aksi eksplisit user atau alur start yang sudah
+  /// disetujui. [userInitiated] = false berarti cek status saja tanpa dialog.
+  Future<bool> requestPermissions({bool userInitiated = true}) {
+    return _ensurePermission(userInitiated: userInitiated);
   }
 
-  Future<void> start(TravelApi api) async {
+  Future<bool> openAppSettings() => _openSettings();
+
+  Future<bool> _ensurePermission({required bool userInitiated}) async {
+    if (_permissionGranted) return true;
+
+    var current = await _permissionAccess(request: false);
+    if (current.granted) {
+      _markPermissionGranted();
+      return true;
+    }
+    if (current.permanentlyDenied) {
+      _markPermissionBlocked();
+      return false;
+    }
+    if (!userInitiated) {
+      // Deny dihormati: tidak ada dialog otomatis, termasuk saat resume.
+      _markPermissionDenied();
+      return false;
+    }
+
+    // Satu permintaan per aksi user: cegah dialog ganda bila aksi datang
+    // beruntun (mis. tap ganda atau resume saat dialog masih tertutup).
+    if (_permissionPromptInFlight) return false;
+    final now = DateTime.now();
+    final last = _lastPermissionPromptAt;
+    if (last != null && now.difference(last) < permissionPromptDebounce) {
+      return false;
+    }
+
+    _permissionPromptInFlight = true;
+    permissionRequestCount++;
+    _lastPermissionPromptAt = now;
+    try {
+      current = await _permissionAccess(request: true);
+    } finally {
+      _permissionPromptInFlight = false;
+    }
+
+    if (current.granted) {
+      _markPermissionGranted();
+      await _requestAuxiliaryPermissionsOnce();
+      return true;
+    }
+    permissionPromptDeclined.value = true;
+    if (current.permanentlyDenied) {
+      _markPermissionBlocked();
+    } else {
+      _markPermissionDenied();
+    }
+    return false;
+  }
+
+  void _markPermissionGranted() {
+    _permissionGranted = true;
+    _reportedPermissionDenied = false;
+    permissionPermanentlyDenied.value = false;
+    permissionPromptDeclined.value = false;
+  }
+
+  void _markPermissionDenied() {
+    _permissionGranted = false;
+    state.value = LocationTrackingState.permissionDenied;
+    if (!_reportedPermissionDenied) {
+      _reportedPermissionDenied = true;
+      unawaited(_emitStatus('permission_denied'));
+    }
+  }
+
+  void _markPermissionBlocked() {
+    _permissionGranted = false;
+    permissionPermanentlyDenied.value = true;
+    permissionPromptDeclined.value = true;
+    _markPermissionDenied();
+  }
+
+  /// Izin background & notifikasi bukan pemicu dialog storm: hanya diminta
+  /// sekali, setelah izin utama diberikan lewat aksi user.
+  Future<void> _requestAuxiliaryPermissionsOnce() async {
+    if (!_requestAuxiliaryPermissions || _auxPermissionsRequested) return;
+    _auxPermissionsRequested = true;
+    try {
+      if (await Permission.locationAlways.isDenied) {
+        await Permission.locationAlways.request();
+      }
+      if (await Permission.notification.isDenied) {
+        await Permission.notification.request();
+      }
+    } catch (_) {
+      // Izin tambahan bersifat opsional; kegagalan tidak menghentikan GPS.
+    }
+  }
+
+  Future<void> start(TravelApi api, {bool userInitiated = false}) async {
     _api = api;
     _started = true;
     _ensureServiceStatusListener();
     _ensureLifecycleObserver();
-    await _acquire();
+    await _acquire(userInitiated: userInitiated);
   }
 
   void _ensureServiceStatusListener() {
@@ -135,16 +264,22 @@ class LocationTrackingService with WidgetsBindingObserver {
     if (!_started || state != AppLifecycleState.resumed) return;
     // Kembali dari pengaturan izin/GPS: paksa stream baru bila belum ada fix
     // segar. Ini juga memulihkan stream yang dibekukan OS saat background.
+    //
+    // PENTING (D1): resume TIDAK boleh membuka dialog izin. Dialog yang
+    // ditutup memicu resume; bila resume meminta izin lagi, satu deny bisa
+    // berubah menjadi puluhan dialog (36×/18,8 s pada audit). Karena itu
+    // _acquire() di sini selalu memakai jalur cek status tanpa prompt.
     final fix = lastFix.value?.timestamp;
     final fresh = fix != null && DateTime.now().difference(fix) < const Duration(seconds: 60);
     if (isRunning && fresh) return;
     _requestAcquire(immediate: true);
   }
 
-  Future<void> _acquire() async {
+  Future<void> _acquire({bool userInitiated = false}) async {
     if (!_started) return;
     if (_starting) {
       _pendingAcquire = true;
+      _pendingUserInitiated = _pendingUserInitiated || userInitiated;
       return;
     }
     _starting = true;
@@ -157,11 +292,10 @@ class LocationTrackingService with WidgetsBindingObserver {
         await _emitStatus('gps_disabled');
         return;
       }
-      if (!await _ensurePermissions()) {
+      if (!await _ensurePermission(userInitiated: userInitiated)) {
         if (!_started || generation != _generation) return;
         state.value = LocationTrackingState.permissionDenied;
         _lastAttempt = null;
-        await _emitStatus('permission_denied');
         return;
       }
       if (!_started || generation != _generation) return;
@@ -195,7 +329,9 @@ class LocationTrackingService with WidgetsBindingObserver {
       _starting = false;
       if (_pendingAcquire) {
         _pendingAcquire = false;
-        if (_started) unawaited(_acquire());
+        final pendingUser = _pendingUserInitiated;
+        _pendingUserInitiated = false;
+        if (_started) unawaited(_acquire(userInitiated: pendingUser));
       }
     }
   }
@@ -328,8 +464,18 @@ class LocationTrackingService with WidgetsBindingObserver {
 
 Future<bool> _defaultServiceEnabledCheck() => Geolocator.isLocationServiceEnabled();
 
-Future<bool> _defaultEnsurePermissions() =>
-    LocationTrackingService.instance.requestPermissions();
+Future<LocationPermissionState> _defaultPermissionAccess({required bool request}) async {
+  var status = await Permission.location.status;
+  if (!status.isGranted && request) {
+    status = await Permission.location.request();
+  }
+  return LocationPermissionState(
+    granted: status.isGranted,
+    permanentlyDenied: status.isPermanentlyDenied,
+  );
+}
+
+Future<bool> _defaultOpenSettings() => openAppSettings();
 
 Stream<ServiceStatus> _defaultServiceStatusStream() => Geolocator.getServiceStatusStream();
 
