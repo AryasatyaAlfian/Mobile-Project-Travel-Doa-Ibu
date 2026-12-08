@@ -120,6 +120,30 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
   bool _tickerModeEnabled = true;
   bool _didBuildOnce = false;
 
+  /// Mengukur tinggi header aktual (chip profil + kartu tracker + kartu
+  /// alamat) supaya tombol kontrol peta bisa diletakkan tepat di bawahnya.
+  ///
+  /// Sebelumnya `MapsCanvasView` memakai `top: 130` hardcoded. Header di sini
+  /// setinggi ±182 px tanpa kartu tracker dan ±254 px saat kartu itu muncul,
+  /// jadi tombol layers/zoom/recenter berada DI DALAM area header dan tertutup
+  /// oleh Stack child berikutnya — tidak terlihat dan tidak bisa di-tap.
+  final GlobalKey _headerKey = GlobalKey();
+  double _headerHeight = 0;
+
+  void _measureHeader() {
+    final ctx = _headerKey.currentContext;
+    if (ctx == null) return;
+    final box = ctx.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    // Tinggi header sudah termasuk SafeArea karena key dipasang pada Column
+    // yang berada DI DALAM SafeArea.
+    final top = MediaQuery.of(context).padding.top;
+    final h = box.size.height + top + 12;
+    if ((h - _headerHeight).abs() > 0.5) {
+      setState(() => _headerHeight = h);
+    }
+  }
+
   DateTime _now() => widget.nowProvider?.call() ?? DateTime.now();
 
   @override
@@ -678,6 +702,13 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     // Posisi kartu melayang (Check In atau SOS aktif) tepat 16px di atas puncak container krem
     final floatingCardBottom = creamHeight + 16.0;
 
+    // Ukur tinggi header SETELAH frame ini selesai dilayout, supaya tombol
+    // kontrol peta tidak perlu menebak. Dijalankan tiap build karena tinggi
+    // header berubah saat kartu tracker muncul/hilang atau banner SOS tampil.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _measureHeader();
+    });
+
     return Scaffold(
       backgroundColor: Colors.white,
       body: SizedBox.expand(
@@ -689,6 +720,8 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
               child: MapsCanvasView(
                 isSosActive: _isSosActive,
                 showMuthawwif: _hasAssignment,
+                controlsTopInset: _headerHeight > 0 ? _headerHeight : 200,
+                controlsBottomInset: 200,
                 onTapMuthawwif: () {
                   Navigator.push(
                     context,
@@ -716,8 +749,10 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
               right: 0,
               child: SafeArea(
                 child: Padding(
+                  key: _headerKey,
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   child: Column(
+                    key: const Key('maps-header-column'),
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (_isSosActive) ...[

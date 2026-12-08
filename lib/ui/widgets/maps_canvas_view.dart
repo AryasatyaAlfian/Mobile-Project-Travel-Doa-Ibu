@@ -20,6 +20,19 @@ class MapsCanvasView extends StatefulWidget {
   final List<Map<String, dynamic>> peerMembers;
   final void Function(Map<String, dynamic> peer)? onTapPeer;
 
+  /// Jarak aman dari tepi atas layar ke tombol kontrol peta.
+  ///
+  /// Header tiap halaman berbeda tinggi (maps_page punya chip profil + kartu
+  /// alamat + opsional kartu tracker; maps_track_muthawwif_view hanya punya
+  /// satu top bar). Nilai hardcoded `top: 130` dulu menaruh tombol di dalam
+  /// area header sehingga tertutup secara hit-test. Sekarang pemanggil
+  /// mengukur tinggi header aktual dan meneruskannya lewat parameter ini.
+  final double controlsTopInset;
+
+  /// Jarak aman dari tepi bawah, dipakai agar kontrol tidak bertabrakan
+  /// dengan tombol Check In / SOS / bottom sheet pada halaman pemanggil.
+  final double controlsBottomInset;
+
   const MapsCanvasView({
     super.key,
     this.showMuthawwif = false,
@@ -33,6 +46,8 @@ class MapsCanvasView extends StatefulWidget {
     this.muthawwifLng,
     this.peerMembers = const [],
     this.onTapPeer,
+    this.controlsTopInset = 0,
+    this.controlsBottomInset = 200,
   });
 
   @override
@@ -631,43 +646,56 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
         ),
 
         // 2. Tombol Navigasi Mengambang di Kanan (Ganti Layer, Zoom +, Zoom -, Kompas)
+        //
+        // Posisi dihitung dari inset yang diteruskan halaman pemanggil, bukan
+        // angka hardcoded. Dulu `top: 130` menaruh kolom ini di bawah header
+        // maps_page (yang tingginya ±182 px tanpa kartu tracker, ±254 px
+        // dengannya) sehingga seluruh tombol tertutup dan tidak bisa di-tap.
         Positioned(
           right: 16,
-          top: 130,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Ganti Provider Tile (CartoDB / OSM)
-              _buildControlButton(
-                icon: Icons.layers_rounded,
-                tooltip: 'Ganti Provider Peta',
-                onTap: _toggleTileProvider,
-              ),
-              const SizedBox(height: 12),
+          top: widget.controlsTopInset,
+          bottom: widget.controlsBottomInset,
+          child: Align(
+            alignment: Alignment.topRight,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Ganti Provider Tile (CartoDB / OSM)
+                _buildControlButton(
+                  key: const Key('map-control-layers'),
+                  icon: Icons.layers_rounded,
+                  tooltip: 'Ganti Provider Peta',
+                  onTap: _toggleTileProvider,
+                ),
+                const SizedBox(height: 12),
 
-              // Zoom In (+)
-              _buildControlButton(
-                icon: Icons.add_rounded,
-                tooltip: 'Perbesar',
-                onTap: _zoomIn,
-              ),
-              const SizedBox(height: 6),
+                // Zoom In (+)
+                _buildControlButton(
+                  key: const Key('map-control-zoom-in'),
+                  icon: Icons.add_rounded,
+                  tooltip: 'Perbesar',
+                  onTap: _zoomIn,
+                ),
+                const SizedBox(height: 6),
 
-              // Zoom Out (-)
-              _buildControlButton(
-                icon: Icons.remove_rounded,
-                tooltip: 'Perkecil',
-                onTap: _zoomOut,
-              ),
-              const SizedBox(height: 12),
+                // Zoom Out (-)
+                _buildControlButton(
+                  key: const Key('map-control-zoom-out'),
+                  icon: Icons.remove_rounded,
+                  tooltip: 'Perkecil',
+                  onTap: _zoomOut,
+                ),
+                const SizedBox(height: 12),
 
-              // Recenter Kompas / Lokasi Jemaah
-              _buildControlButton(
-                icon: Icons.my_location_rounded,
-                tooltip: 'Pusatkan ke Lokasi Saya',
-                onTap: _recenter,
-              ),
-            ],
+                // Recenter Kompas / Lokasi Jemaah
+                _buildControlButton(
+                  key: const Key('map-control-recenter'),
+                  icon: Icons.my_location_rounded,
+                  tooltip: 'Pusatkan ke Lokasi Saya',
+                  onTap: _recenter,
+                ),
+              ],
+            ),
           ),
         ),
 
@@ -716,8 +744,10 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
     required IconData icon,
     required String tooltip,
     required VoidCallback onTap,
+    Key? key,
   }) {
     return Material(
+      key: key,
       color: Colors.white,
       shape: const CircleBorder(),
       elevation: 3,

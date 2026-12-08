@@ -270,6 +270,11 @@ class _MapsTrackMuthawwifViewState extends State<MapsTrackMuthawwifView> {
                 userLng: widget.userLng,
                 muthawwifLat: _muthawwifLat,
                 muthawwifLng: _muthawwifLng,
+                // Top bar halaman ini hanya satu baris (44 px) + SafeArea,
+                // jadi kontrol peta aman diletakkan di bawahnya. Nilai 96 =
+                // SafeArea (24) + top bar (44) + padding (8) + jarak (20).
+                controlsTopInset: MediaQuery.of(context).padding.top + 68,
+                controlsBottomInset: 220,
               ),
             ),
 
