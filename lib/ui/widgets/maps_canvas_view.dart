@@ -222,6 +222,88 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
     widget.onRecenter?.call();
   }
 
+  /// Kontrol peta versi kompak untuk layar yang tidak menyisakan ruang
+  /// vertikal (mis. 360x640 dp dengan header tinggi + panel bawah).
+  /// Bottom sheet adalah route overlay, jadi seluruh kontrol berada di atas
+  /// header maupun panel dan tetap bisa ditekan.
+  void _openCompactControls(BuildContext sheetHost) {
+    showModalBottomSheet<void>(
+      context: sheetHost,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) {
+        void close() => Navigator.of(sheetCtx).pop();
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.black12,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    _buildControlButton(
+                      key: const Key('map-control-zoom-in'),
+                      icon: Icons.add_rounded,
+                      tooltip: 'Perbesar',
+                      onTap: () {
+                        close();
+                        _zoomIn();
+                      },
+                    ),
+                    _buildControlButton(
+                      key: const Key('map-control-zoom-out'),
+                      icon: Icons.remove_rounded,
+                      tooltip: 'Perkecil',
+                      onTap: () {
+                        close();
+                        _zoomOut();
+                      },
+                    ),
+                    _buildControlButton(
+                      key: const Key('map-control-layers'),
+                      icon: Icons.layers_rounded,
+                      tooltip: 'Ganti Provider Peta',
+                      onTap: () {
+                        close();
+                        _toggleTileProvider();
+                      },
+                    ),
+                    _buildControlButton(
+                      key: const Key('map-control-recenter'),
+                      icon: Icons.my_location_rounded,
+                      tooltip: 'Pusatkan ke Lokasi Saya',
+                      onTap: () {
+                        close();
+                        _recenter();
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Kontrol peta',
+                  style: TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _toggleTileProvider() {
     setState(() {
       _tileProviderIndex = (_tileProviderIndex + 1) % 2;
@@ -651,15 +733,44 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
         // angka hardcoded. Dulu `top: 130` menaruh kolom ini di bawah header
         // maps_page (yang tingginya ±182 px tanpa kartu tracker, ±254 px
         // dengannya) sehingga seluruh tombol tertutup dan tidak bisa di-tap.
-        Positioned(
-          right: 16,
-          top: widget.controlsTopInset,
-          bottom: widget.controlsBottomInset,
-          child: Align(
-            alignment: Alignment.topRight,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
+        //
+        // Layar kecil (mis. 360x640 dp: header 320 dp + panel krem 253 dp)
+        // menyisakan pita peta ±67 dp, tidak cukup untuk kolom 222 dp. Karena
+        // itu tata letak dipilih dari ruang yang benar-benar tersedia: kolom
+        // vertikal bila muat, kalau tidak jadi baris horizontal di atas panel.
+        Positioned.fill(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              const double btnSize = 48.0;
+              const double gapMain = 12.0;
+              const double gapSmall = 6.0;
+              const double columnHeight =
+                  btnSize * 4 + gapMain + gapSmall + gapMain; // 222 dp
+
+              final double topInset =
+                  widget.controlsTopInset.clamp(0.0, constraints.maxHeight);
+              final double bottomInset =
+                  widget.controlsBottomInset.clamp(0.0, constraints.maxHeight);
+              final double available =
+                  constraints.maxHeight - topInset - bottomInset;
+
+              final bool vertical = available >= columnHeight;
+              final double blockHeight = vertical ? columnHeight : btnSize;
+              const double blockWidth = btnSize;
+
+              // Jangan pernah melewati batas bawah: kalau tidak muat, geser ke atas.
+              final double maxTop =
+                  constraints.maxHeight - bottomInset - blockHeight;
+              final double top = (vertical && topInset <= maxTop)
+                  ? topInset
+                  : maxTop.clamp(0.0, constraints.maxHeight);
+
+              final double right = (constraints.maxWidth - blockWidth)
+                  .clamp(0.0, constraints.maxWidth) < 16.0
+                  ? 4.0
+                  : 16.0;
+
+              final List<Widget> buttons = <Widget>[
                 // Ganti Provider Tile (CartoDB / OSM)
                 _buildControlButton(
                   key: const Key('map-control-layers'),
@@ -667,8 +778,6 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
                   tooltip: 'Ganti Provider Peta',
                   onTap: _toggleTileProvider,
                 ),
-                const SizedBox(height: 12),
-
                 // Zoom In (+)
                 _buildControlButton(
                   key: const Key('map-control-zoom-in'),
@@ -676,8 +785,6 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
                   tooltip: 'Perbesar',
                   onTap: _zoomIn,
                 ),
-                const SizedBox(height: 6),
-
                 // Zoom Out (-)
                 _buildControlButton(
                   key: const Key('map-control-zoom-out'),
@@ -685,8 +792,6 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
                   tooltip: 'Perkecil',
                   onTap: _zoomOut,
                 ),
-                const SizedBox(height: 12),
-
                 // Recenter Kompas / Lokasi Jemaah
                 _buildControlButton(
                   key: const Key('map-control-recenter'),
@@ -694,8 +799,44 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
                   tooltip: 'Pusatkan ke Lokasi Saya',
                   onTap: _recenter,
                 ),
-              ],
-            ),
+              ];
+
+              final Widget controls = vertical
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        buttons[0],
+                        const SizedBox(height: gapMain),
+                        buttons[1],
+                        const SizedBox(height: gapSmall),
+                        buttons[2],
+                        const SizedBox(height: gapMain),
+                        buttons[3],
+                      ],
+                    )
+                  // Ruang tidak cukup untuk kolom (layar 360x640: pita peta hanya
+                  // ±67 dp dan pil Check In menutupi sisa kanan). Satu tombol
+                  // kompak membuka bottom sheet berisi keempat kontrol; sheet
+                  // adalah route overlay sehingga berada di atas header & panel.
+                  : Builder(
+                      builder: (ctx) => _buildControlButton(
+                        key: const Key('map-controls-compact'),
+                        icon: Icons.tune_rounded,
+                        tooltip: 'Kontrol Peta',
+                        onTap: () => _openCompactControls(ctx),
+                      ),
+                    );
+
+              return Stack(
+                children: [
+                  Positioned(
+                    right: right,
+                    top: top,
+                    child: controls,
+                  ),
+                ],
+              );
+            },
           ),
         ),
 

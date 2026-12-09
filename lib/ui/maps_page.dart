@@ -721,7 +721,10 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
                 isSosActive: _isSosActive,
                 showMuthawwif: _hasAssignment,
                 controlsTopInset: _headerHeight > 0 ? _headerHeight : 200,
-                controlsBottomInset: 200,
+                // Tinggi panel krem diukur dari rumus yang sama dengan
+                // container-nya (bukan angka 200 yang dulu hardcoded dan
+                // membuat kolom kontrol menjorok ke dalam panel).
+                controlsBottomInset: creamHeight + 8,
                 onTapMuthawwif: () {
                   Navigator.push(
                     context,

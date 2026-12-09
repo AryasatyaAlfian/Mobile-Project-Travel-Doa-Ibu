@@ -182,4 +182,56 @@ void main() {
       expect(r.bottom, lessThanOrEqualTo(874.0));
     }
   });
+
+  // Regresi lapangan (10 Des 2026): pada perangkat fisik 360x640 dp
+  // (Samsung SM-G610F) header ±320 dp + panel krem ±253 dp menyisakan pita
+  // peta ±67 dp. Kolom 222 dp tidak muat, dan baris horizontal pun tertimpa
+  // pil Check In. Widget harus menyediakan satu tombol kompak yang membuka
+  // sheet overlay berisi keempat kontrol.
+  testWidgets('layar kecil 360x640: kontrol peta terjangkau via tombol kompak', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await _pump(tester, _apiWithTracker());
+
+    final header = _headerRect(tester);
+    expect(header, isNot(Rect.zero), reason: 'header harus terukur');
+    final panelTop = tester.getRect(find.text('SOS').first).top;
+
+    final compact = find.byKey(const Key('map-controls-compact'));
+    expect(compact, findsOneWidget, reason: 'tombol kompak harus ada');
+
+    final rc = tester.getRect(compact);
+    expect(
+      rc.top,
+      greaterThanOrEqualTo(header.bottom - 0.5),
+      reason: 'tombol kompak top=${rc.top} tertutup header',
+    );
+    expect(
+      rc.bottom,
+      lessThanOrEqualTo(panelTop + 0.5),
+      reason: 'tombol kompak bottom=${rc.bottom} tertutup panel bawah',
+    );
+    expect(rc.right, lessThanOrEqualTo(360.0));
+
+    // Membuka sheet harus memunculkan keempat kontrol, semuanya di dalam layar.
+    await tester.tap(compact);
+    await tester.pumpAndSettle();
+
+    for (final k in _controlKeys) {
+      final f = find.byKey(Key(k));
+      expect(f, findsOneWidget, reason: 'kontrol "$k" harus tersedia di sheet');
+      final r = tester.getRect(f);
+      expect(r.top, greaterThanOrEqualTo(0.0), reason: '"$k" keluar layar atas');
+      expect(r.bottom, lessThanOrEqualTo(640.0), reason: '"$k" keluar layar bawah');
+      expect(r.left, greaterThanOrEqualTo(0.0));
+      expect(r.right, lessThanOrEqualTo(360.0));
+    }
+  });
 }
