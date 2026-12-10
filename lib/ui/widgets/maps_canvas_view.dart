@@ -58,11 +58,16 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
   late final MapController _mapController;
   late final AnimationController _pulseController;
 
-  // Mode Tile Provider (0: OpenStreetMap Standard, 1: OSM Humanitarian)
+  // Mode Tile Provider (0: OpenStreetMap Standard, 1: CARTO Light)
   int _tileProviderIndex = 0;
 
   static const _osmUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-  static const _osmHotUrl = 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png';
+  // Provider kedua harus punya host yang benar-benar melayani tile.
+  // `{s}.tile.openstreetmap.fr/hot` diuji 10 Des 2026: subdomain menjawab 500
+  // dan host tanpa subdomain 404, sehingga peta tampak kosong setelah tombol
+  // layer ditekan. CARTO light menjawab 200 tanpa API key.
+  static const _osmHotUrl =
+      'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png';
 
   // Ka'bah Koordinat Resmi Masjidil Haram
   static const _kabahCoord = LatLng(21.4225, 39.8262);
@@ -323,7 +328,7 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
         content: Text(
           _tileProviderIndex == 0
               ? 'Peta: OpenStreetMap Standard (Gratis Tanpa API Key)'
-              : 'Peta: OpenStreetMap Humanitarian (Mode Kontras & Halus)',
+              : 'Peta: CARTO Light (Kontras Tinggi)',
           style: GoogleFonts.poppins(fontSize: 12),
         ),
         duration: const Duration(seconds: 2),
@@ -353,7 +358,7 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
             // Tile Layer Peta Dunia Nyata (100% Bebas API Key)
             TileLayer(
               urlTemplate: _tileProviderIndex == 0 ? _osmUrl : _osmHotUrl,
-              subdomains: _tileProviderIndex == 0 ? const [] : const ['a', 'b'],
+              subdomains: const [],
               userAgentPackageName: 'com.traveldoaibu.app',
               maxZoom: 19,
               errorTileCallback: (tile, error, stackTrace) {
