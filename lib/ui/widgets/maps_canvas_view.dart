@@ -305,8 +305,17 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
   }
 
   void _toggleTileProvider() {
+    // Simpan kamera: mengganti urlTemplate membangun ulang TileLayer dan pada
+    // perangkat uji kamera kembali ke initialCenter (laut di 0,0) sehingga
+    // peta tampak kosong. Kamera dipulihkan setelah frame berikutnya.
+    final center = _mapController.camera.center;
+    final zoom = _mapController.camera.zoom;
     setState(() {
       _tileProviderIndex = (_tileProviderIndex + 1) % 2;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _mapController.move(center, zoom);
     });
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
