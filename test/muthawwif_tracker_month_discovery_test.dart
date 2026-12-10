@@ -51,22 +51,27 @@ Map<String, dynamic> _jemaah({
   int id = 3,
   int? groupId,
   String? departureDate,
-}) =>
-    {
-      'id': id,
-      'identity': {'id': id, 'name': 'Jemaah $id'},
-      if (groupId != null)
-        'departure_group': {
-          'id': groupId,
-          if (departureDate != null) 'departure_date': departureDate,
-        },
-    };
+}) {
+  final row = <String, dynamic>{
+    'id': id,
+    'identity': {'id': id, 'name': 'Jemaah $id'},
+  };
+  if (groupId != null) {
+    final group = <String, dynamic>{'id': groupId};
+    if (departureDate != null) group['departure_date'] = departureDate;
+    row['departure_group'] = group;
+  }
+  return row;
+}
 
-Map<String, dynamic> _group(int id, {String? name}) => {
-      'id': id,
-      if (name != null) 'name': name,
-      'departure_date': '2026-11-07',
-    };
+Map<String, dynamic> _group(int id, {String? name}) {
+  final row = <String, dynamic>{
+    'id': id,
+    'departure_date': '2026-11-07',
+  };
+  if (name != null) row['name'] = name;
+  return row;
+}
 
 void main() {
   group('muthawwifAssignedMonths', () {
@@ -278,8 +283,9 @@ void main() {
       final result = await GroupDiscovery(source).discover();
 
       expect(source.monthCalls, [null, '2026-11', '2026-12']);
-      expect(result.groups.map((g) => g['id']), [2]);
-      // Id 1 tidak pernah muncul di riwayat -> fallback memakai id backend.
+      // Grup 2 datang dari riwayat bulan 2026-12; grup 1 tetap ditambahkan
+      // lewat fallback id backend karena request bulannya timeout.
+      expect(result.groups.map((g) => g['id']), [2, 1]);
       expect(result.fallbackIds, [1]);
     });
 
