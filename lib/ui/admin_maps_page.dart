@@ -652,7 +652,7 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
             Expanded(
               child: Text(
                 '$_failedGroupCount grup gagal dimuat — datanya tidak ditampilkan. '
-                'Tar' + 'ik untuk memuat ulang.',
+                'Tarik untuk memuat ulang.',
                 style: GoogleFonts.poppins(fontSize: 11.5, color: const Color(0xFFB23A2E)),
               ),
             ),

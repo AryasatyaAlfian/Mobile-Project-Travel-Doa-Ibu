@@ -268,6 +268,16 @@ class AdminTrackingMember {
   /// Radius 2000 m terhadap muthawwif pembanding.
   static const double radiusMeters = 2000.0;
 
+  String _ageLabelAt(DateTime now) {
+    final ts = updatedAt;
+    if (ts == null) return 'waktu lokasi belum tersedia';
+    final d = now.difference(ts.toLocal());
+    if (d.inSeconds < 60) return 'baru diperbarui';
+    if (d.inMinutes < 60) return '${d.inMinutes} menit lalu';
+    if (d.inHours < 24) return '${d.inHours} jam lalu';
+    return '${d.inDays} hari lalu';
+  }
+
   /// Status radius: butuh koordinat anggota DAN jarak pembanding.
   RadiusStatus get radiusStatus {
     if (!hasLocation) return RadiusStatus.unknown;
@@ -293,20 +303,22 @@ class AdminTrackingMember {
 
   /// Keterangan status lokasi. Posisi lama ditampilkan sebagai lokasi
   /// terakhir, bukan "Aman" terkini; jarak tak diketahui tidak pernah "Aman".
-  String statusBadgeLabel {
+  String get statusBadgeLabel => statusBadgeAt(DateTime.now());
+
+  /// Varian dengan waktu acuan eksplisit (dipakai test dan UI konsisten).
+  String statusBadgeAt(DateTime now) {
     if (hasActiveSos) return 'SOS';
     if (!hasLocation) return 'Belum tersedia';
     final distance = distanceToMuthawwifMeters;
-    final live = isLive;
+    final live = isLiveAt(now);
     switch (radiusStatus) {
       case RadiusStatus.unknown:
-        return 'Radius belum dapat ditentukan';
+        return 'Radius belum pasti';
       case RadiusStatus.outOfRadius:
         final km = GeodesicHelper.formatDistance(distance!);
-        return live ? 'Di luar · $km' : 'Lokasi terakhir · di luar · $km';
+        return live ? 'Di luar · $km' : 'Lokasi terakhir · di luar';
       case RadiusStatus.inRadius:
-        final km = GeodesicHelper.formatDistance(distance!);
-        return live ? 'Aman' : 'Lokasi terakhir · $km dari Anda · ${locationAgeLabel.toLowerCase()}';
+        return live ? 'Aman' : 'Lokasi terakhir · ${_ageLabelAt(now)}';
     }
   }
 
@@ -339,7 +351,8 @@ class AdminTrackingMember {
       phone: (identity['phone'] as String?) ?? (json['phone'] as String?),
       latitude: lat ?? (json['latitude'] != null ? (json['latitude'] as num).toDouble() : null),
       longitude: lon ?? (json['longitude'] != null ? (json['longitude'] as num).toDouble() : null),
-      locationText: (json['location_text'] as String?) ?? (lat != null ? 'Lokasi terbaru diterima' : 'Lokasi belum diperbarui'),
+      // Tidak ada klaim "terbaru" dari data: label umur yang menentukan.
+      locationText: (json['location_text'] as String?)?.trim() ?? '',
       updatedAt: updated,
       hasActiveSos: isSos,
       distanceToMuthawwifMeters: dist ?? (json['distance_meters'] as num?)?.toDouble(),

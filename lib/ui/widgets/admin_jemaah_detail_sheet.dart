@@ -211,11 +211,15 @@ class AdminJemaahDetailSheet extends StatelessWidget {
                       builder: (context, now) {
                         final live = member.isLiveAt(now);
                         final statusLabel = member.liveStatusAt(now);
+                        final city = group.city.trim();
+                        final combined = city.isEmpty
+                            ? statusLabel
+                            : '$city · $statusLabel';
                         return Row(
                           children: [
                             Flexible(
                               child: Text(
-                                '${group.city} · $statusLabel',
+                                combined,
                                 key: const Key('admin-member-live-status'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,

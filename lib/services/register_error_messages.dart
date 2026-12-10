@@ -79,9 +79,14 @@ RegisterFailure describeRegisterError(Object error) {
   final code = error.statusCode;
   if (code == 429) {
     final wait = error.retryAfterSeconds;
-    final suffix = wait != null && wait > 0
-        ? ' Coba lagi dalam $wait detik.'
-        : '';
+    String suffix = '';
+    if (wait != null && wait > 0) {
+      // Ikuti Retry-After apa adanya; menit dipakai bila >= 2 menit dengan
+      // pembulatan ke atas agar tidak menjanjikan waktu lebih cepat.
+      suffix = wait >= 120
+          ? ' Coba lagi dalam ${(wait / 60).ceil()} menit.'
+          : ' Coba lagi dalam $wait detik.';
+    }
     return RegisterFailure(
       RegisterFailureKind.rateLimited,
       '$kRateLimitedRegisterMessage$suffix',

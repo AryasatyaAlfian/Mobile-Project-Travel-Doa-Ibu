@@ -91,6 +91,12 @@ class MockTravelApi extends TravelApi {
   }
 
   @override
+  Future<TrackerFetchResult> getDepartureGroupTrackerStrict(int id) async {
+    final data = await getDepartureGroupTracker(id);
+    return TrackerFetchResult(TrackerFetchStatus.ok, data: data);
+  }
+
+  @override
   Future<Map<String, dynamic>> getDepartureGroupTracker(int groupId) async {
     return {
       'members': [

@@ -100,14 +100,14 @@ class _ProfilePageState extends State<ProfilePage> {
     final isStaff = isRoleAdmin || isRoleMuthawwif;
     final user = TravelApi.currentUser ?? widget.api.user;
     // Tidak ada identitas contoh: nama/email hanya dari sesi aktif.
-    final userName = (user?.name != null && user.name.isNotEmpty)
-        ? user.name
+    final sessionName = (user?.name ?? '').trim();
+    final sessionEmail = (user?.email ?? '').trim();
+    final userName = sessionName.isNotEmpty
+        ? sessionName
         : (isRoleAdmin
             ? 'Admin'
             : (isRoleMuthawwif ? 'Muthawwif' : 'Jemaah'));
-    final userEmail = (user?.email != null && user.email.isNotEmpty)
-        ? user!.email
-        : '';
+    final userEmail = sessionEmail;
     final topPadding = MediaQuery.of(context).padding.top;
     final headerHeight = topPadding + 115.0;
     // Ruang navigation bar mengambang (tinggi 57 + margin 17 + system inset

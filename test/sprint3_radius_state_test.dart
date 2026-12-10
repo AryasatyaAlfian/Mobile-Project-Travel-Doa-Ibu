@@ -37,8 +37,8 @@ void main() {
       );
       expect(m.radiusStatus, RadiusStatus.unknown);
       expect(m.isSafeNowAt(now), isFalse);
-      expect(m.statusBadgeLabel.contains('Aman'), isFalse);
-      expect(m.statusBadgeLabel, 'Radius belum dapat ditentukan');
+      expect(m.statusBadgeAt(now).contains('Aman'), isFalse);
+      expect(m.statusBadgeAt(now), 'Radius belum pasti');
     });
 
     test('koordinat tidak ada juga tidak aman', () {
@@ -56,7 +56,7 @@ void main() {
       );
       expect(m.radiusStatus, RadiusStatus.inRadius);
       expect(m.isSafeNowAt(now), isTrue);
-      expect(m.statusBadgeLabel, 'Aman');
+      expect(m.statusBadgeAt(now), 'Aman');
     });
 
     test('dalam radius tetapi posisi lama bukan keadaan terkini', () {
@@ -67,8 +67,8 @@ void main() {
         updatedAt: now.subtract(const Duration(days: 2)),
       );
       expect(m.isSafeNowAt(now), isFalse);
-      expect(m.statusBadgeLabel.contains('Lokasi terakhir'), isTrue);
-      expect(m.statusBadgeLabel.contains('Aman'), isFalse);
+      expect(m.statusBadgeAt(now).contains('Lokasi terakhir'), isTrue);
+      expect(m.statusBadgeAt(now).contains('Aman'), isFalse);
     });
 
     test('luar radius segar tetap bukan aman', () {
@@ -80,7 +80,7 @@ void main() {
       );
       expect(m.radiusStatus, RadiusStatus.outOfRadius);
       expect(m.isSafeNowAt(now), isFalse);
-      expect(m.statusBadgeLabel.startsWith('Di luar'), isTrue);
+      expect(m.statusBadgeAt(now).startsWith('Di luar'), isTrue);
     });
 
     test('SOS menang atas status radius', () {
@@ -92,7 +92,7 @@ void main() {
         sos: true,
       );
       expect(m.isSafeNowAt(now), isFalse);
-      expect(m.statusBadgeLabel, 'SOS');
+      expect(m.statusBadgeAt(now), 'SOS');
     });
   });
 

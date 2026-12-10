@@ -694,12 +694,14 @@ class TravelApi {
       final data = (json['data'] as Map<String, dynamic>?) ?? json;
       return TrackerFetchResult(TrackerFetchStatus.ok, data: data);
     } on ApiException catch (e) {
-      final code = e.statusCode ?? 0;
+      final code = e.statusCode;
+      if (code == null) {
+        return TrackerFetchResult(TrackerFetchStatus.network,
+            message: e.message);
+      }
       final status = code == 401 || code == 403
           ? TrackerFetchStatus.unauthorized
-          : (code >= 500
-              ? TrackerFetchStatus.server
-              : TrackerFetchStatus.server);
+          : TrackerFetchStatus.server;
       return TrackerFetchResult(status, message: e.message, statusCode: code);
     } catch (e) {
       return TrackerFetchResult(TrackerFetchStatus.network, message: '$e');

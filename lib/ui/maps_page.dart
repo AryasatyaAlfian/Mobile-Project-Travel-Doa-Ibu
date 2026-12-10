@@ -108,6 +108,11 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
   /// (`gps_disabled`, `acquisition_failed`, `permission_denied`, ...).
   String? _serverLocationState;
 
+  /// Waktu status server itu berlaku (`location_status.updated_at` atau
+  /// `updated_at` payload). Dipakai agar status lama tidak menimpa observasi
+  /// lokal yang lebih baru (F-3).
+  DateTime? _serverLocationStateAt;
+
   /// Waktu (sumber: [MapsPage.nowProvider]) saat request tracker terakhir
   /// dimulai. Dipakai guard anti-spam refetch otomatis.
   DateTime? _lastTrackerFetchAt;
@@ -342,6 +347,7 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
         _currentAddress = '';
         _trackerFixAt = null;
         _serverLocationState = null;
+    _serverLocationStateAt = null;
       }
     });
   }
@@ -353,6 +359,7 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     _currentAddress = '';
     _trackerFixAt = null;
     _serverLocationState = null;
+    _serverLocationStateAt = null;
     _groupId = '';
 
     final rawStatus = tracker['location_status'];
@@ -360,6 +367,9 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
       final state = rawStatus['state'];
       if (state is String && state.trim().isNotEmpty) {
         _serverLocationState = state.trim();
+        final ts = rawStatus['updated_at'] ?? tracker['updated_at'];
+        _serverLocationStateAt =
+            ts is String ? DateTime.tryParse(ts) : null;
       }
     }
 
@@ -547,7 +557,10 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
   /// masih `running` beberapa detik setelah GPS dimatikan.
   String? get _locationIssue => locationIssueLabel(
         serverState: _serverLocationState,
+        serverStateAt: _serverLocationStateAt,
         deviceState: _locationState,
+        forSelf: true,
+        now: _now(),
       );
 
   void _showPeerDetail(Map<String, dynamic> peer) {

@@ -26,6 +26,12 @@ class _GroupApi extends TravelApi {
   Future<List<Map<String, dynamic>>> getSosReports({String? status}) async => const [];
 
   @override
+  Future<TrackerFetchResult> getDepartureGroupTrackerStrict(int id) async {
+    final data = await getDepartureGroupTracker(id);
+    return TrackerFetchResult(TrackerFetchStatus.ok, data: data);
+  }
+
+  @override
   Future<Map<String, dynamic>> getDepartureGroupTracker(int id) async {
     trackerCalls.add(id);
     return {

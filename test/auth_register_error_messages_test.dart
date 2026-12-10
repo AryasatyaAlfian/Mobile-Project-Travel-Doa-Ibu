@@ -47,6 +47,13 @@ void main() {
     expect(r.message, contains('42 detik'));
   });
 
+  test('429 dengan Retry-After besar memakai menit (dibulatkan ke atas)', () {
+    final r = describeRegisterError(
+      ApiException('Too Many Attempts.', statusCode: 429, retryAfterSeconds: 587),
+    );
+    expect(r.message, contains('10 menit'));
+  });
+
   test('429 tanpa Retry-After tidak mengarang durasi', () {
     final r = describeRegisterError(ApiException('Too Many', statusCode: 429));
     expect(r.message.contains('detik'), isFalse);

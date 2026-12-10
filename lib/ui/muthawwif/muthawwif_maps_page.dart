@@ -826,29 +826,46 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                 ),
                 child: Row(
                   children: [
-                    Icon(
-                      _selectedMember!.isOutOfRadius
-                          ? Icons.warning_amber_rounded
-                          : Icons.shield_outlined,
-                      size: 18,
-                      color: _selectedMember!.isOutOfRadius
-                          ? const Color(0xFFE65100)
-                          : const Color(0xFF2E7D32),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _selectedMember!.isOutOfRadius
-                            ? 'Di luar radius aman rombongan (> 2 km)'
-                            : 'Masih dalam radius aman rombongan (< 2 km)',
-                        style: GoogleFonts.poppins(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: _selectedMember!.isOutOfRadius
-                              ? const Color(0xFFE65100)
-                              : const Color(0xFF2E7D32),
-                        ),
-                      ),
+                    Builder(
+                      builder: (context) {
+                        // Tri-state: jarak tak diketahui atau posisi lama tidak
+                        // boleh diklaim "masih dalam radius aman".
+                        final now = DateTime.now();
+                        final sel = _selectedMember!;
+                        final safe = sel.isSafeNowAt(now);
+                        final unknown =
+                            sel.radiusStatus == RadiusStatus.unknown;
+                        final color = safe
+                            ? const Color(0xFF2E7D32)
+                            : (unknown
+                                ? const Color(0xFF6B7280)
+                                : const Color(0xFFE65100));
+                        return Row(
+                          children: [
+                            Icon(
+                              safe
+                                  ? Icons.shield_outlined
+                                  : Icons.warning_amber_rounded,
+                              size: 18,
+                              color: color,
+                            ),
+                            const SizedBox(width: 8),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 240),
+                              child: Text(
+                                sel.statusBadgeAt(now),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.poppins(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: color,
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -1244,8 +1261,6 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
               ],
             ),
           ),
-            ),
-          ],
           const SizedBox(height: 2),
           Text(
             '${group.packageName} · ${group.totalJemaah} jemaah',
@@ -1303,6 +1318,8 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                   ),
                 ),
               ],
+            ),
+          ],
           const SizedBox(height: 14),
 
           // Daftar Anggota Jemaah
@@ -1445,7 +1462,9 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    member.locationText,
+                    member.locationText.isNotEmpty
+                        ? member.locationText
+                        : member.liveStatusLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.poppins(
@@ -1509,23 +1528,53 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                 ),
               )
             else
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE8F5E9),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFFA5D6A7)),
-                ),
-                child: Text(
-                  member.distanceToMuthawwifMeters != null
-                      ? 'Aman · ${GeodesicHelper.formatDistance(member.distanceToMuthawwifMeters!)}'
-                      : 'Aman',
-                  style: GoogleFonts.poppins(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF2E7D32),
-                  ),
-                ),
+              Builder(
+                builder: (context) {
+                  // Status mengikuti tri-state: jarak tak diketahui atau posisi
+                  // lama tidak pernah berlabel "Aman".
+                  final now = DateTime.now();
+                  final status = member.statusBadgeAt(now);
+                  final safe = member.isSafeNowAt(now);
+                  final unknown =
+                      member.radiusStatus == RadiusStatus.unknown;
+                  final bg = safe
+                      ? const Color(0xFFE8F5E9)
+                      : (unknown
+                          ? const Color(0xFFF3F4F6)
+                          : const Color(0xFFFFF6E0));
+                  final border = safe
+                      ? const Color(0xFFA5D6A7)
+                      : (unknown
+                          ? const Color(0xFFD1D5DB)
+                          : const Color(0xFFF0D8A8));
+                  final fg = safe
+                      ? const Color(0xFF2E7D32)
+                      : (unknown
+                          ? const Color(0xFF6B7280)
+                          : const Color(0xFF8D6E00));
+                  return Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: bg,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: border),
+                      ),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 150),
+                      child: Text(
+                        status,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.poppins(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: fg,
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
           ],
         ),
