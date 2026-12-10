@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../core/api_client.dart';
+import '../services/register_error_messages.dart';
 import '../services/travel_api.dart';
 import 'widgets/design_frame.dart';
 import '../services/google_auth_service.dart';
@@ -143,7 +144,9 @@ class _RegisterPageState extends State<RegisterPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _isLoading = false);
-      _showError(e.toString().replaceAll('ApiException: ', ''));
+      // Pesan per penyebab (duplikat / 429 / validasi / jaringan / server),
+      // tanpa identitas pemilik akun.
+      _showError(describeRegisterError(e).message);
     }
   }
 

@@ -37,6 +37,9 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
   AdminDepartureGroupTrack? _currentGroup;
   AdminTrackingMember? _selectedMember;
   bool _groupUnavailable = false;
+
+  /// Pesan kegagalan tracker grup; null bila tidak ada.
+  String? _trackerError;
   int? _selectedGroupId;
   List<Map<String, dynamic>> _groups = const [];
 
@@ -75,6 +78,7 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
       _currentGroup = null;
       _selectedMember = null;
       _groupUnavailable = false;
+      _trackerError = null;
     });
 
     try {
@@ -84,7 +88,8 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
       final discovery =
           await GroupDiscovery(TravelApiGroupSource(widget.api)).discover();
       final rawGroups = discovery.groups;
-      _groupUnavailable = discovery.historyFailed;
+      // Kosong karena gagal dibaca BUKAN "belum ada grup".
+      _groupUnavailable = discovery.historyFailed || discovery.jemaahFailed;
       _groups = rawGroups;
       Map<String, dynamic>? selected;
       if (rawGroups.isNotEmpty) {
@@ -113,15 +118,39 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
         final g = selected;
         final id = (g['id'] as num?)?.toInt() ?? 1;
         final pkg = g['package'] as Map<String, dynamic>?;
-        final pkgName = (pkg?['name'] as String?) ?? 'Umrah Plus Turki';
         final muth = g['muthawwif'] as Map<String, dynamic>?;
-        final muthName = (muth?['name'] as String?) ?? 'Ust. Felix Siauw';
+        // Metadata hanya dari backend. Tidak ada nama paket/muthawwif/kota
+        // karangan: yang tidak diketahui tampil netral.
+        final pkgName = (pkg?['name'] as String?)?.trim().isNotEmpty == true
+            ? (pkg!['name'] as String).trim()
+            : ((g['name'] as String?)?.trim().isNotEmpty == true
+                ? (g['name'] as String).trim()
+                : 'Paket belum tersedia');
+        final muthName = (muth?['name'] as String?)?.trim().isNotEmpty == true
+            ? (muth!['name'] as String).trim()
+            : null;
         final muthPhone = muth?['phone'] as String?;
+        final city = ((g['city'] as String?) ?? '').trim();
 
         final rawSos = await widget.api.getSosReports(status: 'received');
         final sosList = rawSos.map((s) => AdminSosAlert.fromJson(s)).toList();
-        final trackerData = await widget.api.getDepartureGroupTracker(id);
-        final rawMembers = (trackerData['members'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+        final trackerResult =
+            await widget.api.getDepartureGroupTrackerStrict(id);
+        if (!trackerResult.isOk) {
+          // Jangan menampilkan grup dengan 0 anggota saat request gagal.
+          if (mounted) {
+            setState(() {
+              _currentGroup = null;
+              _selectedMember = null;
+              _groupUnavailable = true;
+              _trackerError = trackerResult.failureLabel;
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+        final rawMembers =
+            (trackerResult.data['members'] as List?)?.cast<Map<String, dynamic>>() ?? [];
 
         // Posisi muthawwif hanya dari payload tracker miliknya sendiri.
         final selfTracker = await widget.api.getTracker();
@@ -142,16 +171,23 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
           );
         }).toList();
 
-        final safe = members.where((m) => m.latitude != null && !m.isOutOfRadius && !m.hasActiveSos).length;
-        final outOfRad = members.where((m) => m.isOutOfRadius).length;
+        final now = DateTime.now();
+        // "Aman" hanya untuk posisi segar + jarak diketahui + di dalam radius.
+        final safe = members.where((m) => m.isSafeNowAt(now)).length;
+        final outOfRad = members
+            .where((m) => m.radiusStatus == RadiusStatus.outOfRadius)
+            .length;
+        final unknownRadius = members
+            .where((m) => m.radiusStatus == RadiusStatus.unknown)
+            .length;
         final sosCount = members.where((m) => m.hasActiveSos).length;
 
         _currentGroup = AdminDepartureGroupTrack(
           id: id,
           code: 'AGR-$id',
           packageName: pkgName,
-          city: 'Makkah',
-          muthawwifId: (muth?['id'] as num?)?.toInt() ?? 10,
+          city: city,
+          muthawwifId: (muth?['id'] as num?)?.toInt() ?? 0,
           muthawwifName: muthName,
           muthawwifPhone: muthPhone,
           muthawwifLat: centerLat,
@@ -160,6 +196,7 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
           safeCount: safe,
           outOfRadiusCount: outOfRad,
           sosCount: sosCount,
+          unknownRadiusCount: unknownRadius,
           members: members,
         );
       } else {
@@ -304,12 +341,13 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  _groupUnavailable
-                      ? 'Grup tidak tersedia atau akses Anda berubah.'
-                      : 'Belum ada grup bimbingan yang ditugaskan.',
+                  _trackerError ??
+                      (_groupUnavailable
+                          ? 'Grup tidak tersedia atau akses Anda berubah.'
+                          : 'Belum ada grup bimbingan yang ditugaskan.'),
                   textAlign: TextAlign.center,
                 ),
-                if (_groupUnavailable) ...[
+                if (_groupUnavailable || _trackerError != null) ...[
                   const SizedBox(height: 12),
                   FilledButton.icon(
                     onPressed: _loadMuthawwifTrackingData,
@@ -1206,6 +1244,8 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
               ],
             ),
           ),
+            ),
+          ],
           const SizedBox(height: 2),
           Text(
             '${group.packageName} · ${group.totalJemaah} jemaah',
@@ -1244,6 +1284,25 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
               ),
             ],
           ),
+
+          if (group.unknownRadiusCount > 0) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(Icons.help_outline_rounded,
+                    size: 14, color: Colors.grey.shade600),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${group.unknownRadiusCount} jemaah belum dapat ditentukan '
+                    '(jarak atau waktu lokasi belum tersedia) — tidak dihitung aman.',
+                    style: GoogleFonts.poppins(
+                      fontSize: 11.5,
+                      color: Colors.grey.shade700,
+                    ),
+                  ),
+                ),
+              ],
           const SizedBox(height: 14),
 
           // Daftar Anggota Jemaah

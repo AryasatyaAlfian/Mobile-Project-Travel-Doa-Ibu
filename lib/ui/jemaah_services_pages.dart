@@ -993,6 +993,9 @@ class _StaffProfilePageState extends State<StaffProfilePage> {
   Map<String, dynamic> _data = const {};
   List<Map<String, dynamic>> _groups = const [];
 
+  /// Pesan kegagalan memuat grup; null bila kosongnya sah.
+  String? _groupError;
+
   @override
   void initState() {
     super.initState();
@@ -1005,14 +1008,20 @@ class _StaffProfilePageState extends State<StaffProfilePage> {
       final data = await widget.api.getProfile();
       // Profil Staf memakai penemuan grup yang sama dengan peta muthawwif:
       // riwayat bulan berjalan saja akan menyembunyikan grup bulan lalu.
-      final groups = (await GroupDiscovery(
+      final discovery = await GroupDiscovery(
         TravelApiGroupSource(widget.api),
-      ).discover())
-          .groups;
+      ).discover();
       if (!mounted) return;
       setState(() {
         _data = data;
-        _groups = groups;
+        _groups = discovery.groups;
+        // Kosong karena gagal dibaca bukan "belum ada grup".
+        _groupError = discovery.groups.isEmpty &&
+                (discovery.historyFailed || discovery.jemaahFailed)
+            ? (discovery.jemaahFailed
+                ? 'Daftar grup gagal dimuat (daftar jemaah tidak terbaca).'
+                : 'Daftar grup gagal dimuat (riwayat keberangkatan tidak terbaca).')
+            : null;
         _loading = false;
       });
     } catch (_) {
@@ -1020,6 +1029,7 @@ class _StaffProfilePageState extends State<StaffProfilePage> {
       setState(() {
         _data = const {};
         _groups = const [];
+        _groupError = 'Data staf gagal dimuat.';
         _loading = false;
       });
     }
@@ -1049,7 +1059,23 @@ class _StaffProfilePageState extends State<StaffProfilePage> {
               _InfoRow('Jemaah bimbingan', _text(_data['guided_jemaah_count'])),
             ]),
             _InfoCard(title: 'Grup Bimbingan', children: [
-              if (_groups.isEmpty) const Text('Belum ada grup bimbingan yang ditugaskan.'),
+              if (_groups.isEmpty)
+                Text(
+                  _groupError ?? 'Belum ada grup bimbingan yang ditugaskan.',
+                  key: const Key('profil-staf-group-state'),
+                ),
+              if (_groups.isEmpty && _groupError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: _load,
+                      icon: const Icon(Icons.refresh, size: 16),
+                      label: const Text('Coba lagi'),
+                    ),
+                  ),
+                ),
               for (final g in _groups)
                 _InfoRow(
                   _text(g['name']),

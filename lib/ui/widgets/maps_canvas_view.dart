@@ -284,7 +284,7 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
                     _buildControlButton(
                       key: const Key('map-control-layers'),
                       icon: Icons.layers_rounded,
-                      tooltip: 'Ganti Provider Peta',
+                      tooltip: 'Mode Kontras Peta',
                       onTap: () {
                         close();
                         _toggleTileProvider();
@@ -314,6 +314,10 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
     );
   }
 
+  /// Jumlah tile yang gagal dimuat pada sesi ini; dipakai untuk diagnosis
+  /// (URL, status, kamera) tanpa menelan error diam-diam.
+  int _tileErrorCount = 0;
+
   void _toggleTileProvider() {
     // Simpan kamera: mengganti urlTemplate membangun ulang TileLayer dan pada
     // perangkat uji kamera kembali ke initialCenter (laut di 0,0) sehingga
@@ -332,8 +336,8 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
       SnackBar(
         content: Text(
           _tileProviderIndex == 0
-              ? 'Peta: OpenStreetMap Standard (Gratis Tanpa API Key)'
-              : 'Peta: Kontras Tinggi (Filter Warna)',
+              ? 'Peta: tampilan normal'
+              : 'Peta: kontras tinggi (filter warna)',
           style: GoogleFonts.poppins(fontSize: 12),
         ),
         duration: const Duration(seconds: 2),
@@ -349,7 +353,15 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
       userAgentPackageName: 'com.traveldoaibu.app',
       maxZoom: 19,
       errorTileCallback: (tile, error, stackTrace) {
-        // Penanganan graceful jika sedang offline
+        _tileErrorCount++;
+        final cam = _mapController.camera;
+        debugPrint(
+          'TILE_ERROR count=$_tileErrorCount '
+          'z=${tile.coordinates.z} x=${tile.coordinates.x} y=${tile.coordinates.y} '
+          'center=${cam.center.latitude.toStringAsFixed(4)},'
+          '${cam.center.longitude.toStringAsFixed(4)} zoom=${cam.zoom.toStringAsFixed(2)} '
+          'error=$error',
+        );
       },
     );
     if (_tileProviderIndex == 0) return layer;

@@ -49,6 +49,29 @@ List<String> muthawwifAssignedMonths(List<Map<String, dynamic>> jemaah) {
   return list;
 }
 
+/// Metadata grup yang benar-benar tersedia pada daftar jemaah (id, name,
+/// departure_date). Dipakai saat fallback id supaya nama/tanggal tidak hilang
+/// dan tidak dikarang.
+Map<int, Map<String, dynamic>> muthawwifAssignedGroupMeta(
+  List<Map<String, dynamic>> jemaah,
+) {
+  final meta = <int, Map<String, dynamic>>{};
+  for (final j in jemaah) {
+    final dg = (j['departure_group'] as Map?)?.cast<String, dynamic>();
+    if (dg == null) continue;
+    final gid = (dg['id'] as num?)?.toInt();
+    if (gid == null || meta.containsKey(gid)) continue;
+    meta[gid] = <String, dynamic>{
+      'id': gid,
+      if ((dg['name'] as String?)?.trim().isNotEmpty == true)
+        'name': (dg['name'] as String).trim(),
+      if ((dg['departure_date'] as String?)?.trim().isNotEmpty == true)
+        'departure_date': (dg['departure_date'] as String).trim(),
+    };
+  }
+  return meta;
+}
+
 /// Id grup keberangkatan yang ditugaskan ke muthawwif ini.
 Set<int> muthawwifAssignedGroupIds(List<Map<String, dynamic>> jemaah) {
   final ids = <int>{};
@@ -95,10 +118,12 @@ class GroupDiscovery {
 
     var assignedIds = <int>{};
     var assignedMonths = <String>[];
+    var assignedMeta = <int, Map<String, dynamic>>{};
     try {
       final jemaah = await source.assignedJemaah();
       assignedIds = muthawwifAssignedGroupIds(jemaah);
       assignedMonths = muthawwifAssignedMonths(jemaah);
+      assignedMeta = muthawwifAssignedGroupMeta(jemaah);
     } catch (_) {
       jemaahFailed = true;
     }
@@ -116,7 +141,15 @@ class GroupDiscovery {
     final fallbackIds = <int>[];
     for (final gid in assignedIds) {
       if (seen.contains(gid)) continue;
-      groups.add(<String, dynamic>{'id': gid});
+      // Bawa metadata yang memang tersedia dari backend; jangan buang nama
+      // dan tanggal lalu mengarang nilai lain di UI.
+      groups.add(<String, dynamic>{
+        'id': gid,
+        if (assignedMeta[gid]?['name'] != null)
+          'name': assignedMeta[gid]!['name'],
+        if (assignedMeta[gid]?['departure_date'] != null)
+          'departure_date': assignedMeta[gid]!['departure_date'],
+      });
       seen.add(gid);
       fallbackIds.add(gid);
     }

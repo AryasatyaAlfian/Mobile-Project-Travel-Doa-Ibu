@@ -35,6 +35,10 @@ class _MuthawwifHomePageState extends State<MuthawwifHomePage> {
   MuthawwifGroupInfo? _groupInfo;
   bool _isLoading = false;
 
+  /// true bila grup tidak tampil karena kegagalan baca, bukan karena kosong.
+  bool _loadFailed = false;
+  String? _loadError;
+
   @override
   void initState() {
     super.initState();
@@ -42,7 +46,11 @@ class _MuthawwifHomePageState extends State<MuthawwifHomePage> {
   }
 
   Future<void> _loadGroupData() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _loadFailed = false;
+      _loadError = null;
+    });
     try {
       // Grup yang ditugaskan bisa berangkat di bulan lain; /departures tanpa
       // parameter hanya berisi bulan berjalan (lihat GroupDiscovery).
@@ -55,8 +63,19 @@ class _MuthawwifHomePageState extends State<MuthawwifHomePage> {
           fallbackMuthawwifName: widget.api.user?.name,
           fallbackMuthawwifPhone: widget.api.user?.phone,
         );
+      } else if (discovery.historyFailed || discovery.jemaahFailed) {
+        // Kosong karena gagal dibaca bukan "tidak ada penugasan".
+        _loadFailed = true;
+        _loadError = discovery.jemaahFailed && discovery.historyFailed
+            ? 'Tidak dapat memuat riwayat keberangkatan dan daftar jemaah.'
+            : (discovery.jemaahFailed
+                ? 'Tidak dapat memuat daftar jemaah bimbingan.'
+                : 'Tidak dapat memuat riwayat keberangkatan.');
       }
-    } catch (_) {}
+    } catch (e) {
+      _loadFailed = true;
+      _loadError = 'Tidak dapat memuat data grup.';
+    }
 
     // Tidak ada fallback preset: bila backend tidak mengirim grup, layar
     // menampilkan empty state jujur (F-01), bukan rombongan fiktif.
@@ -232,7 +251,7 @@ class _MuthawwifHomePageState extends State<MuthawwifHomePage> {
 
                   // Tanpa grup: tampilkan empty state jujur, bukan data preset.
                   if (_groupInfo == null)
-                    _buildEmptyGroupCard()
+                    _loadFailed ? _buildErrorGroupCard() : _buildEmptyGroupCard()
                   else ...[
                     // Menu Card 1: Detail Rombongan
                     _buildServiceCard(
@@ -274,6 +293,37 @@ class _MuthawwifHomePageState extends State<MuthawwifHomePage> {
                 ],
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Kegagalan baca: jangan tampil seolah tidak ada penugasan.
+  Widget _buildErrorGroupCard() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFF0D8B8)),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.cloud_off_rounded, color: Color(0xFFB23A2E), size: 32),
+          const SizedBox(height: 10),
+          Text(
+            _loadError ?? 'Tidak dapat memuat data grup.',
+            key: const Key('muthawwif-group-load-error'),
+            textAlign: TextAlign.center,
+            style: GoogleFonts.poppins(fontSize: 13, color: _ink),
+          ),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            onPressed: _loadGroupData,
+            icon: const Icon(Icons.refresh, size: 18),
+            label: const Text('Coba lagi'),
           ),
         ],
       ),

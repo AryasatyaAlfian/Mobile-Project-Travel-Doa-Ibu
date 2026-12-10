@@ -316,4 +316,81 @@ void main() {
       expect(result.jemaahFailed, isTrue);
     });
   });
+
+  group('GroupDiscovery — metadata fallback (audit 4a093f8)', () {
+    test('metadata grup dari /jemaah dibawa, bukan dibuang', () async {
+      final source = _FakeSource(
+        jemaah: [
+          {
+            'id': 3,
+            'departure_group': {
+              'id': 1,
+              'name': 'Rombongan A',
+              'departure_date': '2026-11-07',
+            },
+          },
+        ],
+        byMonth: const {}, // /departures tidak menemukan grup -> fallback
+      );
+
+      final result = await GroupDiscovery(source).discover();
+
+      expect(result.fallbackIds, [1]);
+      expect(result.groups.single['name'], 'Rombongan A');
+      expect(result.groups.single['departure_date'], '2026-11-07');
+      // Tidak ada paket/kota/anggota karangan.
+      expect(result.groups.single.containsKey('package'), isFalse);
+      expect(result.groups.single.containsKey('members'), isFalse);
+      expect(result.groups.single.containsKey('city'), isFalse);
+    });
+
+    test('metadata yang tidak tersedia tidak dikarang', () async {
+      final source = _FakeSource(
+        jemaah: [
+          {
+            'id': 3,
+            'departure_group': {'id': 9},
+          },
+        ],
+        byMonth: const {},
+      );
+      final result = await GroupDiscovery(source).discover();
+      expect(result.groups.single.keys.toList(), ['id']);
+    });
+  });
+
+  group('GroupDiscovery — riwayat kosong + jemaah gagal', () {
+    test('history 200 kosong + jemaah 403 menandai jemaahFailed', () async {
+      final source = _FakeSource(
+        history: const [],
+        jemaahError: Exception('403'),
+      );
+      final result = await GroupDiscovery(source).discover();
+
+      expect(result.historyFailed, isFalse); // 200 kosong bukan gagal
+      expect(result.jemaahFailed, isTrue);
+      expect(result.isEmpty, isTrue);
+    });
+
+    test('kegagalan hanya di halaman berikutnya tetap terdeteksi', () async {
+      // Sumber melempar saat menggabungkan halaman kedua.
+      final source = _FakeSource(
+        history: const [],
+        jemaahError: Exception('500 pada halaman 2'),
+      );
+      final result = await GroupDiscovery(source).discover();
+      expect(result.jemaahFailed, isTrue);
+      expect(result.isEmpty, isTrue);
+    });
+
+    test('jemaah timeout: tidak ada fallback id, tidak ada grup', () async {
+      final source = _FakeSource(
+        history: const [],
+        jemaahError: Exception('timeout'),
+      );
+      final result = await GroupDiscovery(source).discover();
+      expect(result.fallbackIds, isEmpty);
+      expect(result.isEmpty, isTrue);
+    });
+  });
 }

@@ -11,6 +11,40 @@ import '../models/models.dart';
 /// Sebelumnya semua kegagalan dilebur menjadi peta kosong `{}`, sehingga UI
 /// tidak bisa membedakan 403, gangguan jaringan, 5xx, dan "belum ada
 /// penugasan". Hasil sekarang selalu terklasifikasi.
+/// Status pengambilan data tracker grup (bukan status akun).
+enum TrackerFetchStatus { ok, unauthorized, network, server }
+
+/// Hasil pengambilan tracker grup: sukses, atau gagal dengan sebabnya.
+class TrackerFetchResult {
+  const TrackerFetchResult(
+    this.status, {
+    this.data = const {},
+    this.message = '',
+    this.statusCode,
+  });
+
+  final TrackerFetchStatus status;
+  final Map<String, dynamic> data;
+  final String message;
+  final int? statusCode;
+
+  bool get isOk => status == TrackerFetchStatus.ok;
+
+  /// Pesan siap tampil; tidak pernah mengklaim data kosong.
+  String get failureLabel {
+    switch (status) {
+      case TrackerFetchStatus.ok:
+        return '';
+      case TrackerFetchStatus.unauthorized:
+        return 'Tidak berhak melihat data grup ini.';
+      case TrackerFetchStatus.network:
+        return 'Tidak dapat terhubung ke server.';
+      case TrackerFetchStatus.server:
+        return 'Server gagal memuat data grup.';
+    }
+  }
+}
+
 enum TrackerStatus { ok, empty, unauthorized, network, server }
 
 /// Hasil terklasifikasi dari [TravelApi.getTracker].
@@ -647,6 +681,31 @@ class TravelApi {
   }
 
   /// Backend: GET /api/v1/departure-groups/{id}/tracker
+  /// Hasil terklasifikasi `GET /departure-groups/{id}/tracker`.
+  ///
+  /// Versi lama menelan semua kegagalan menjadi `{}`, sehingga UI menghitung
+  /// statistik nol dan menampilkan seolah grup kosong padahal request gagal.
+  Future<TrackerFetchResult> getDepartureGroupTrackerStrict(
+    int departureGroupId,
+  ) async {
+    try {
+      final json = await client
+          .get('/departure-groups/$departureGroupId/tracker');
+      final data = (json['data'] as Map<String, dynamic>?) ?? json;
+      return TrackerFetchResult(TrackerFetchStatus.ok, data: data);
+    } on ApiException catch (e) {
+      final code = e.statusCode ?? 0;
+      final status = code == 401 || code == 403
+          ? TrackerFetchStatus.unauthorized
+          : (code >= 500
+              ? TrackerFetchStatus.server
+              : TrackerFetchStatus.server);
+      return TrackerFetchResult(status, message: e.message, statusCode: code);
+    } catch (e) {
+      return TrackerFetchResult(TrackerFetchStatus.network, message: '$e');
+    }
+  }
+
   Future<Map<String, dynamic>> getDepartureGroupTracker(int departureGroupId) async {
     try {
       final json = await client.get('/departure-groups/$departureGroupId/tracker');

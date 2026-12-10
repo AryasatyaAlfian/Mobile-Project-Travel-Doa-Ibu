@@ -44,6 +44,9 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
 
   bool _isLoading = true;
   List<AdminDepartureGroupTrack> _allGroups = [];
+
+  /// Jumlah grup yang trackernya gagal dimuat (bukan grup kosong).
+  int _failedGroupCount = 0;
   List<AdminSosAlert> _sosAlerts = [];
   AdminDepartureGroupTrack? _selectedGroup;
   AdminTrackingMember? _selectedMember;
@@ -89,19 +92,31 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
       final sosList = rawSos.map((s) => AdminSosAlert.fromJson(s)).toList();
 
       final List<AdminDepartureGroupTrack> tracks = [];
+      final List<int> failedGroupIds = [];
       for (final g in rawGroups) {
         final id = (g['id'] as num?)?.toInt() ?? 0;
-        final name = (g['name'] as String?) ?? 'AGR-01';
+        final name = ((g['name'] as String?)?.trim().isNotEmpty == true)
+            ? (g['name'] as String).trim()
+            : 'Grup #$id';
         final pkg = g['package'] as Map<String, dynamic>?;
-        final pkgName = (pkg?['name'] as String?) ?? 'Paket Umrah';
+        final pkgName = (pkg?['name'] as String?)?.trim().isNotEmpty == true
+            ? (pkg!['name'] as String).trim()
+            : 'Paket belum tersedia';
         final muth = g['muthawwif'] as Map<String, dynamic>?;
         final muthName = (muth?['name'] as String?)?.trim();
         final muthPhone = muth?['phone'] as String?;
         final memberCount = (g['members_count'] as num?)?.toInt() ?? 0;
 
-        // Ambil data tracker anggota untuk grup ini
-        final trackerData = await widget.api.getDepartureGroupTracker(id);
-        final rawMembers = (trackerData['members'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+        // Ambil data tracker anggota untuk grup ini. Kegagalan TIDAK diubah
+        // menjadi grup kosong: grup dilewati dan dicatat sebagai gagal muat.
+        final trackerResult =
+            await widget.api.getDepartureGroupTrackerStrict(id);
+        if (!trackerResult.isOk) {
+          failedGroupIds.add(id);
+          continue;
+        }
+        final rawMembers =
+            (trackerResult.data['members'] as List?)?.cast<Map<String, dynamic>>() ?? [];
 
         // Deteksi kota dari nama paket
         String city = 'Makkah';
@@ -134,8 +149,14 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
           );
         }).toList();
 
-        final safe = members.where((m) => !m.isOutOfRadius && !m.hasActiveSos).length;
-        final outOfRad = members.where((m) => m.isOutOfRadius).length;
+        final now = DateTime.now();
+        final safe = members.where((m) => m.isSafeNowAt(now)).length;
+        final outOfRad = members
+            .where((m) => m.radiusStatus == RadiusStatus.outOfRadius)
+            .length;
+        final unknownRadius = members
+            .where((m) => m.radiusStatus == RadiusStatus.unknown)
+            .length;
         final sosInGroup = sosList.where((s) => s.groupName == name || s.groupName == pkgName).length;
 
         tracks.add(AdminDepartureGroupTrack(
@@ -152,12 +173,14 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
           safeCount: safe,
           outOfRadiusCount: outOfRad,
           sosCount: sosInGroup,
+          unknownRadiusCount: unknownRadius,
           members: members,
         ));
       }
 
       setState(() {
         _allGroups = tracks;
+        _failedGroupCount = failedGroupIds.length;
         _sosAlerts = sosList;
         if (widget.initialGroupId != null) {
           final matches = tracks.where((g) => g.id == widget.initialGroupId).toList();
@@ -580,7 +603,7 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
   Widget _buildCityFilterChips() {
     final cities = ['Semua', 'Makkah', 'Madinah', 'Istanbul'];
 
-    return SingleChildScrollView(
+    final chips = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: cities.map((city) {
@@ -615,6 +638,27 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
           );
         }).toList(),
       ),
+    );
+    if (_failedGroupCount == 0) return chips;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        chips,
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            const Icon(Icons.warning_amber_rounded, size: 15, color: Color(0xFFB23A2E)),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '$_failedGroupCount grup gagal dimuat — datanya tidak ditampilkan. '
+                'Tar' + 'ik untuk memuat ulang.',
+                style: GoogleFonts.poppins(fontSize: 11.5, color: const Color(0xFFB23A2E)),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 

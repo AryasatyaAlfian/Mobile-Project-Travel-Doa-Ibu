@@ -8,11 +8,24 @@ import 'storage/app_storage.dart';
 
 /// Error dari API. [errors] berisi pesan validasi per field (HTTP 422).
 class ApiException implements Exception {
-  ApiException(this.message, {this.statusCode, this.errors = const {}});
+  ApiException(
+    this.message, {
+    this.statusCode,
+    this.errors = const {},
+    this.errorCode,
+    this.retryAfterSeconds,
+  });
 
   final String message;
   final int? statusCode;
   final Map<String, List<String>> errors;
+
+  /// Kode mesin dari backend (`code`/`error`), bila ada. Dipakai untuk
+  /// membedakan penyebab tanpa menebak dari teks pesan.
+  final String? errorCode;
+
+  /// Nilai `Retry-After` (detik) bila server mengirimkannya dan bisa dibaca.
+  final int? retryAfterSeconds;
 
   @override
   String toString() => message;
@@ -147,10 +160,14 @@ class ApiClient {
         errors['$key'] = (value as List).map((e) => '$e').toList();
       });
     }
+    final rawCode = body['code'] ?? body['error_code'] ?? body['error'];
+    final retryHeader = response.headers['retry-after'];
     throw ApiException(
       body['message'] as String? ?? 'Terjadi kesalahan (${response.statusCode}).',
       statusCode: response.statusCode,
       errors: errors,
+      errorCode: rawCode is String ? rawCode : (rawCode?.toString()),
+      retryAfterSeconds: retryHeader == null ? null : int.tryParse(retryHeader.trim()),
     );
   }
 }

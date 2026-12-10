@@ -180,6 +180,13 @@ class AdminSosAlert {
 }
 
 /// Anggota rombongan yang dilacak posisinya dalam satu grup keberangkatan.
+/// Status radius anggota terhadap posisi pembanding (muthawwif).
+///
+/// [unknown] wajib dibedakan dari [inRadius]: jarak null berarti pembanding
+/// tidak diketahui, BUKAN "aman". Sebelumnya `distance == null` membuat
+/// `isOutOfRadius == false` sehingga anggota tanpa jarak dihitung aman.
+enum RadiusStatus { inRadius, outOfRadius, unknown }
+
 class AdminTrackingMember {
   final int id;
   final String name;
@@ -258,18 +265,49 @@ class AdminTrackingMember {
   /// Apakah anggota memiliki koordinat lokasi yang valid.
   bool get hasLocation => latitude != null && longitude != null;
 
-  /// Status radius aman: aman bila jarak <= 2000 meter.
-  bool get isOutOfRadius =>
-      distanceToMuthawwifMeters != null && distanceToMuthawwifMeters! > 2000.0;
+  /// Radius 2000 m terhadap muthawwif pembanding.
+  static const double radiusMeters = 2000.0;
 
-  /// Keterangan status lokasi ("Aman", "Di luar · 2,4 km", "SOS").
-  String get statusBadgeLabel {
+  /// Status radius: butuh koordinat anggota DAN jarak pembanding.
+  RadiusStatus get radiusStatus {
+    if (!hasLocation) return RadiusStatus.unknown;
+    final d = distanceToMuthawwifMeters;
+    if (d == null) return RadiusStatus.unknown;
+    return d > radiusMeters ? RadiusStatus.outOfRadius : RadiusStatus.inRadius;
+  }
+
+  /// Dipertahankan untuk pemanggil lama; [radiusStatus] yang menentukan.
+  bool get isOutOfRadius => radiusStatus == RadiusStatus.outOfRadius;
+
+  /// Apakah jarak ke pembanding diketahui.
+  bool get hasKnownRadius => radiusStatus != RadiusStatus.unknown;
+
+  /// "Aman" HANYA bila posisi segar, jarak diketahui, di dalam radius, dan
+  /// tidak ada SOS. Posisi lama bukan keadaan saat ini.
+  bool isSafeNowAt(DateTime now) =>
+      !hasActiveSos &&
+      radiusStatus == RadiusStatus.inRadius &&
+      isLiveAt(now);
+
+  bool get isSafeNow => isSafeNowAt(DateTime.now());
+
+  /// Keterangan status lokasi. Posisi lama ditampilkan sebagai lokasi
+  /// terakhir, bukan "Aman" terkini; jarak tak diketahui tidak pernah "Aman".
+  String statusBadgeLabel {
     if (hasActiveSos) return 'SOS';
     if (!hasLocation) return 'Belum tersedia';
-    if (isOutOfRadius && distanceToMuthawwifMeters != null) {
-      return 'Di luar · ${GeodesicHelper.formatDistance(distanceToMuthawwifMeters!)}';
+    final distance = distanceToMuthawwifMeters;
+    final live = isLive;
+    switch (radiusStatus) {
+      case RadiusStatus.unknown:
+        return 'Radius belum dapat ditentukan';
+      case RadiusStatus.outOfRadius:
+        final km = GeodesicHelper.formatDistance(distance!);
+        return live ? 'Di luar · $km' : 'Lokasi terakhir · di luar · $km';
+      case RadiusStatus.inRadius:
+        final km = GeodesicHelper.formatDistance(distance!);
+        return live ? 'Aman' : 'Lokasi terakhir · $km dari Anda · ${locationAgeLabel.toLowerCase()}';
     }
-    return 'Aman';
   }
 
   /// Factory untuk parsing dari item members `/departure-groups/{id}/tracker`.
@@ -326,6 +364,10 @@ class AdminDepartureGroupTrack {
   final int safeCount;
   final int outOfRadiusCount;
   final int sosCount;
+
+  /// Anggota yang radiusnya belum dapat ditentukan (jarak/timestamp tidak ada).
+  /// Anggota ini TIDAK dihitung aman.
+  final int unknownRadiusCount;
   final List<AdminTrackingMember> members;
 
   const AdminDepartureGroupTrack({
@@ -342,6 +384,7 @@ class AdminDepartureGroupTrack {
     required this.safeCount,
     required this.outOfRadiusCount,
     required this.sosCount,
+    this.unknownRadiusCount = 0,
     this.members = const [],
   });
 
