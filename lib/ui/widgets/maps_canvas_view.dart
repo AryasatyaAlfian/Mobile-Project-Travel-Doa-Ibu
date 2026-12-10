@@ -62,12 +62,17 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
   int _tileProviderIndex = 0;
 
   static const _osmUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-  // Provider kedua harus punya host yang benar-benar melayani tile.
-  // `{s}.tile.openstreetmap.fr/hot` diuji 10 Des 2026: subdomain menjawab 500
-  // dan host tanpa subdomain 404, sehingga peta tampak kosong setelah tombol
-  // layer ditekan. CARTO light menjawab 200 tanpa API key.
-  static const _osmHotUrl =
-      'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png';
+  // Mode kedua TIDAK memakai host tile lain: `{s}.tile.openstreetmap.fr/hot`
+  // menjawab 500 dan `tile.openstreetmap.fr/hot` 404 (uji 10 Des 2026),
+  // sedangkan basemaps.cartocdn.com membalas tile ber-watermark pada perangkat
+  // uji. Kontras ditingkatkan lewat filter warna pada tile yang sama sehingga
+  // hasilnya deterministik dan tidak bergantung server pihak ketiga.
+  static const _highContrastMatrix = <double>[
+    1.45, 0, 0, 0, -52,
+    0, 1.45, 0, 0, -52,
+    0, 0, 1.45, 0, -52,
+    0, 0, 0, 1, 0,
+  ];
 
   // Ka'bah Koordinat Resmi Masjidil Haram
   static const _kabahCoord = LatLng(21.4225, 39.8262);
@@ -328,11 +333,29 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
         content: Text(
           _tileProviderIndex == 0
               ? 'Peta: OpenStreetMap Standard (Gratis Tanpa API Key)'
-              : 'Peta: CARTO Light (Kontras Tinggi)',
+              : 'Peta: Kontras Tinggi (Filter Warna)',
           style: GoogleFonts.poppins(fontSize: 12),
         ),
         duration: const Duration(seconds: 2),
       ),
+    );
+  }
+
+  /// Tile OSM yang sama; mode kedua menaikkan kontras lewat filter warna.
+  Widget _buildTileLayer() {
+    final layer = TileLayer(
+      urlTemplate: _osmUrl,
+      subdomains: const [],
+      userAgentPackageName: 'com.traveldoaibu.app',
+      maxZoom: 19,
+      errorTileCallback: (tile, error, stackTrace) {
+        // Penanganan graceful jika sedang offline
+      },
+    );
+    if (_tileProviderIndex == 0) return layer;
+    return ColorFiltered(
+      colorFilter: const ColorFilter.matrix(_highContrastMatrix),
+      child: layer,
     );
   }
 
@@ -356,15 +379,7 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
           ),
           children: [
             // Tile Layer Peta Dunia Nyata (100% Bebas API Key)
-            TileLayer(
-              urlTemplate: _tileProviderIndex == 0 ? _osmUrl : _osmHotUrl,
-              subdomains: const [],
-              userAgentPackageName: 'com.traveldoaibu.app',
-              maxZoom: 19,
-              errorTileCallback: (tile, error, stackTrace) {
-                // Penanganan graceful jika sedang offline
-              },
-            ),
+            _buildTileLayer(),
 
             // Polyline Rute Lacak Mutawwif (Putus-putus Biru)
             if (widget.showMuthawwif && _userCoord != null && _muthawwifCoord != null)
