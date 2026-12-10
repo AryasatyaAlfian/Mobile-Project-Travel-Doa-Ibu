@@ -9,6 +9,13 @@ class _GroupApi extends TravelApi {
   final List<int> trackerCalls = [];
 
   @override
+  Future<List<Map<String, dynamic>>> getMuthawwifJemaahStrict({
+    String? query,
+    int? departureGroupId,
+  }) async =>
+      const [];
+
+  @override
   Future<List<Map<String, dynamic>>> getDeparturesStrict({String? month}) =>
       getDepartures(month: month);
 

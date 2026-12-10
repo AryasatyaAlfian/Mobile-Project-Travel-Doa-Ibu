@@ -10,6 +10,8 @@ import 'package:path_provider/path_provider.dart';
 import '../core/api_client.dart';
 import '../core/contact_privacy.dart';
 import '../models/muthawwif_models.dart';
+import '../services/muthawwif_group_discovery.dart';
+import '../services/muthawwif_group_source.dart';
 import '../services/travel_api.dart';
 import 'admin_maps_page.dart';
 import 'muthawwif/muthawwif_maps_page.dart';
@@ -1001,7 +1003,12 @@ class _StaffProfilePageState extends State<StaffProfilePage> {
     setState(() => _loading = true);
     try {
       final data = await widget.api.getProfile();
-      final groups = await widget.api.getDepartures();
+      // Profil Staf memakai penemuan grup yang sama dengan peta muthawwif:
+      // riwayat bulan berjalan saja akan menyembunyikan grup bulan lalu.
+      final groups = (await GroupDiscovery(
+        TravelApiGroupSource(widget.api),
+      ).discover())
+          .groups;
       if (!mounted) return;
       setState(() {
         _data = data;

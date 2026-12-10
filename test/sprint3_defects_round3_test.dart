@@ -15,6 +15,13 @@ class _MonthRecordingApi extends TravelApi {
   final List<String?> requestedMonths = [];
 
   @override
+  Future<List<Map<String, dynamic>>> getMuthawwifJemaahStrict({
+    String? query,
+    int? departureGroupId,
+  }) async =>
+      const [];
+
+  @override
   Future<List<Map<String, dynamic>>> getDeparturesStrict({String? month}) =>
       getDepartures(month: month);
 

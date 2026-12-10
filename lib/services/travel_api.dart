@@ -698,13 +698,56 @@ class TravelApi {
     }
   }
 
-  /// Versi strict dari [getDepartures]: error dilempar, bukan ditelan jadi [].
+  /// Versi strict dari [getDepartures]: error dilempar, bukan ditelan jadi [],
+  /// dan seluruh halaman diambil bila backend mengirim `meta.last_page`.
   /// Dipakai layar tracker muthawwif agar bisa membedakan "tidak ada grup"
   /// dari "request gagal" (yang harus memunculkan tombol coba lagi).
   Future<List<Map<String, dynamic>>> getDeparturesStrict({String? month}) async {
-    final path = month != null ? '/departures?month=$month' : '/departures';
-    final json = await client.get(path);
-    return (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    final rows = <Map<String, dynamic>>[];
+    var page = 1;
+    while (true) {
+      final query = <String, dynamic>{'page': page};
+      if (month != null) query['month'] = month;
+      final json = await client.get('/departures', query: query);
+      final list = (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+      rows.addAll(list);
+      final meta = (json['meta'] as Map?)?.cast<String, dynamic>();
+      final lastPage = (meta?['last_page'] as num?)?.toInt();
+      if (list.isEmpty || lastPage == null || page >= lastPage) break;
+      page++;
+      if (page > 50) break;
+    }
+    return rows;
+  }
+
+  /// Seperti [getMuthawwifJemaah], tetapi mengambil seluruh halaman dan
+  /// melempar error alih-alih menelan kegagalan menjadi daftar kosong.
+  ///
+  /// Penting untuk penemuan grup: grup yang ditugaskan bisa muncul di halaman
+  /// kedua daftar jemaah, dan kegagalan 401/403/5xx tidak boleh disamakan
+  /// dengan "muthawwif tidak punya jemaah".
+  Future<List<Map<String, dynamic>>> getMuthawwifJemaahStrict({
+    String? query,
+    int? departureGroupId,
+  }) async {
+    final rows = <Map<String, dynamic>>[];
+    var page = 1;
+    while (true) {
+      final params = <String, dynamic>{'page': page};
+      if (query != null && query.isNotEmpty) params['q'] = query;
+      if (departureGroupId != null) {
+        params['departure_group_id'] = departureGroupId;
+      }
+      final json = await client.get('/jemaah', query: params);
+      final list = (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+      rows.addAll(list);
+      final meta = (json['meta'] as Map?)?.cast<String, dynamic>();
+      final lastPage = (meta?['last_page'] as num?)?.toInt();
+      if (list.isEmpty || lastPage == null || page >= lastPage) break;
+      page++;
+      if (page > 50) break;
+    }
+    return rows;
   }
 
   /// Backend: GET /api/v1/jemaah (Role: admin & muthawwif)

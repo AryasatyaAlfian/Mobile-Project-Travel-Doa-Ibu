@@ -27,6 +27,13 @@ class _FakeApi extends TravelApi {
   Future<List<Map<String, dynamic>>> getDocumentsStrict() async => documents;
 
   @override
+  Future<List<Map<String, dynamic>>> getMuthawwifJemaahStrict({
+    String? query,
+    int? departureGroupId,
+  }) async =>
+      const [];
+
+  @override
   Future<List<Map<String, dynamic>>> getDeparturesStrict({String? month}) =>
       getDepartures(month: month);
 

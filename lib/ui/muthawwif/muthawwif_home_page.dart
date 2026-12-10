@@ -3,6 +3,8 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/smooth_page_route.dart';
 import '../../models/muthawwif_models.dart';
+import '../../services/muthawwif_group_discovery.dart';
+import '../../services/muthawwif_group_source.dart';
 import '../../services/travel_api.dart';
 import 'muthawwif_group_detail_page.dart';
 import 'muthawwif_itinerary_page.dart';
@@ -42,7 +44,11 @@ class _MuthawwifHomePageState extends State<MuthawwifHomePage> {
   Future<void> _loadGroupData() async {
     setState(() => _isLoading = true);
     try {
-      final groups = await widget.api.getDepartures();
+      // Grup yang ditugaskan bisa berangkat di bulan lain; /departures tanpa
+      // parameter hanya berisi bulan berjalan (lihat GroupDiscovery).
+      final discovery =
+          await GroupDiscovery(TravelApiGroupSource(widget.api)).discover();
+      final groups = discovery.groups;
       if (groups.isNotEmpty) {
         _groupInfo = MuthawwifGroupInfo.fromBackend(
           groupData: groups.first,

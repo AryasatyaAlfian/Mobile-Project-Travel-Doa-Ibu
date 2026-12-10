@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mobile_project_doa_ibu/ui/muthawwif/muthawwif_maps_page.dart';
+import 'package:mobile_project_doa_ibu/services/muthawwif_group_discovery.dart';
+import 'package:mobile_project_doa_ibu/services/muthawwif_group_source.dart';
 
 /// Regresi lapangan 10 Des 2026.
 ///
@@ -8,9 +9,44 @@ import 'package:mobile_project_doa_ibu/ui/muthawwif/muthawwif_maps_page.dart';
 /// selalu kosong dan muthawwif melihat "Belum ada grup bimbingan yang
 /// ditugaskan" padahal ia membimbing 2 jemaah. Fallback lama mengulang bulan
 /// yang sama, jadi tidak pernah menemukan grup.
-///
-/// Perbaikan: bulan dan id grup diambil dari daftar jemaah bimbingan
-/// (`departure_group.departure_date` + `departure_group.id`).
+class _FakeSource implements TrackerGroupSource {
+  _FakeSource({
+    this.history = const [],
+    this.jemaah = const [],
+    this.byMonth = const {},
+    this.historyError,
+    this.jemaahError,
+    this.monthErrors = const {},
+  });
+
+  final List<Map<String, dynamic>> history;
+  final List<Map<String, dynamic>> jemaah;
+  final Map<String, List<Map<String, dynamic>>> byMonth;
+  final Object? historyError;
+  final Object? jemaahError;
+  final Map<String, Object> monthErrors;
+
+  final List<String?> monthCalls = [];
+  int jemaahCalls = 0;
+
+  @override
+  Future<List<Map<String, dynamic>>> departuresForMonth(String? month) async {
+    monthCalls.add(month);
+    if (month == null && historyError != null) throw historyError!;
+    if (month != null && monthErrors.containsKey(month)) {
+      throw monthErrors[month]!;
+    }
+    return month == null ? history : (byMonth[month] ?? const []);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> assignedJemaah() async {
+    jemaahCalls++;
+    if (jemaahError != null) throw jemaahError!;
+    return jemaah;
+  }
+}
+
 Map<String, dynamic> _jemaah({
   int id = 3,
   int? groupId,
@@ -26,47 +62,252 @@ Map<String, dynamic> _jemaah({
         },
     };
 
+Map<String, dynamic> _group(int id, {String? name}) => {
+      'id': id,
+      if (name != null) 'name': name,
+      'departure_date': '2026-11-07',
+    };
+
 void main() {
   group('muthawwifAssignedMonths', () {
     test('mengambil bulan dari departure_date, bukan bulan berjalan', () {
-      final months = muthawwifAssignedMonths([
-        _jemaah(id: 3, groupId: 1, departureDate: '2026-11-07'),
-        _jemaah(id: 4, groupId: 1, departureDate: '2026-11-07'),
-      ]);
-      expect(months, ['2026-11']);
+      expect(
+        muthawwifAssignedMonths([
+          _jemaah(id: 3, groupId: 1, departureDate: '2026-11-07'),
+          _jemaah(id: 4, groupId: 1, departureDate: '2026-11-07'),
+        ]),
+        ['2026-11'],
+      );
     });
 
     test('beberapa grup di bulan berbeda dikembalikan terurut', () {
-      final months = muthawwifAssignedMonths([
-        _jemaah(id: 3, groupId: 2, departureDate: '2026-12-20'),
-        _jemaah(id: 4, groupId: 1, departureDate: '2026-11-07'),
-      ]);
-      expect(months, ['2026-11', '2026-12']);
+      expect(
+        muthawwifAssignedMonths([
+          _jemaah(id: 3, groupId: 2, departureDate: '2026-12-20'),
+          _jemaah(id: 4, groupId: 1, departureDate: '2026-11-07'),
+        ]),
+        ['2026-11', '2026-12'],
+      );
     });
 
-    test('jemaah tanpa departure_group atau tanggal tidak valid diabaikan', () {
-      final months = muthawwifAssignedMonths([
-        _jemaah(id: 3),
-        _jemaah(id: 4, groupId: 1),
-        _jemaah(id: 5, groupId: 1, departureDate: '2026'),
-      ]);
-      expect(months, isEmpty);
+    test('jemaah tanpa grup atau tanggal tidak valid diabaikan', () {
+      expect(
+        muthawwifAssignedMonths([
+          _jemaah(id: 3),
+          _jemaah(id: 4, groupId: 1),
+          _jemaah(id: 5, groupId: 1, departureDate: '2026'),
+        ]),
+        isEmpty,
+      );
     });
   });
 
   group('muthawwifAssignedGroupIds', () {
     test('id grup unik dari banyak jemaah', () {
-      final ids = muthawwifAssignedGroupIds([
-        _jemaah(id: 3, groupId: 1, departureDate: '2026-11-07'),
-        _jemaah(id: 4, groupId: 1, departureDate: '2026-11-07'),
-        _jemaah(id: 5, groupId: 2, departureDate: '2026-12-20'),
-      ]);
-      expect(ids, {1, 2});
+      expect(
+        muthawwifAssignedGroupIds([
+          _jemaah(id: 3, groupId: 1, departureDate: '2026-11-07'),
+          _jemaah(id: 4, groupId: 1, departureDate: '2026-11-07'),
+          _jemaah(id: 5, groupId: 2, departureDate: '2026-12-20'),
+        ]),
+        {1, 2},
+      );
     });
 
     test('jemaah tanpa grup tidak menghasilkan id', () {
-      final ids = muthawwifAssignedGroupIds([_jemaah(id: 3)]);
-      expect(ids, isEmpty);
+      expect(muthawwifAssignedGroupIds([_jemaah(id: 3)]), isEmpty);
+    });
+  });
+
+  group('GroupDiscovery — kasus Felix', () {
+    test('bulan berjalan Desember, grup berangkat November', () async {
+      final source = _FakeSource(
+        history: const [], // Desember kosong
+        jemaah: [
+          _jemaah(id: 3, groupId: 1, departureDate: '2026-11-07'),
+          _jemaah(id: 4, groupId: 1, departureDate: '2026-11-07'),
+        ],
+        byMonth: {
+          '2026-11': [_group(1, name: 'Rombongan A')],
+        },
+      );
+
+      final result = await GroupDiscovery(source).discover();
+
+      // Request pertama tanpa month (riwayat bulan berjalan), lalu 2026-11.
+      expect(source.monthCalls, [null, '2026-11']);
+      expect(result.monthsQueried, ['2026-11']);
+      expect(result.groups.map((g) => g['id']), [1]);
+      expect(result.groups.single['name'], 'Rombongan A');
+      expect(result.assignedGroupIds, {1});
+      expect(result.fallbackIds, isEmpty);
+      expect(result.historyFailed, isFalse);
+      expect(result.jemaahFailed, isFalse);
+    });
+
+    test('grup ketemu di riwayat bulan berjalan tidak memicu request bulan lain',
+        () async {
+      final source = _FakeSource(
+        history: [_group(1, name: 'Rombongan A')],
+        jemaah: [_jemaah(id: 3, groupId: 1, departureDate: '2026-12-05')],
+        byMonth: {
+          '2026-12': [_group(1, name: 'Rombongan A')],
+        },
+      );
+
+      final result = await GroupDiscovery(source).discover();
+
+      expect(source.monthCalls, [null]);
+      expect(result.monthsQueried, isEmpty);
+      expect(result.groups.map((g) => g['id']), [1]);
+    });
+  });
+
+  group('GroupDiscovery — beberapa grup dan bulan', () {
+    test('dua grup satu bulan dideduplikasi berdasarkan id', () async {
+      final source = _FakeSource(
+        jemaah: [
+          _jemaah(id: 3, groupId: 1, departureDate: '2026-11-07'),
+          _jemaah(id: 4, groupId: 2, departureDate: '2026-11-14'),
+          _jemaah(id: 5, groupId: 1, departureDate: '2026-11-07'),
+        ],
+        byMonth: {
+          '2026-11': [_group(1), _group(2), _group(1)],
+        },
+      );
+
+      final result = await GroupDiscovery(source).discover();
+
+      expect(result.groups.map((g) => g['id']), [1, 2]);
+      expect(source.monthCalls, [null, '2026-11']);
+    });
+
+    test('beberapa bulan: satu request per bulan', () async {
+      final source = _FakeSource(
+        jemaah: [
+          _jemaah(id: 3, groupId: 1, departureDate: '2026-11-07'),
+          _jemaah(id: 4, groupId: 2, departureDate: '2026-12-20'),
+        ],
+        byMonth: {
+          '2026-11': [_group(1)],
+          '2026-12': [_group(2)],
+        },
+      );
+
+      final result = await GroupDiscovery(source).discover();
+
+      expect(source.monthCalls, [null, '2026-11', '2026-12']);
+      expect(result.groups.map((g) => g['id']), [1, 2]);
+    });
+
+    test('grup yang hanya muncul di halaman berikutnya tetap terpakai', () async {
+      // Sumber sudah menggabungkan seluruh halaman /jemaah; grup di posisi
+      // terakhir tidak boleh terlewat.
+      final source = _FakeSource(
+        jemaah: [
+          _jemaah(id: 3, groupId: 1, departureDate: '2026-11-07'),
+          _jemaah(id: 4, groupId: 1, departureDate: '2026-11-07'),
+          _jemaah(id: 9, groupId: 7, departureDate: '2026-11-21'),
+        ],
+        byMonth: {
+          '2026-11': [_group(1), _group(7)],
+        },
+      );
+
+      final result = await GroupDiscovery(source).discover();
+
+      expect(result.groups.map((g) => g['id']), [1, 7]);
+      expect(result.assignedGroupIds, {1, 7});
+    });
+  });
+
+  group('GroupDiscovery — kegagalan dan hasil parsial', () {
+    test('kosong yang sah: tidak ada grup, bukan kegagalan', () async {
+      final source = _FakeSource(history: const [], jemaah: const []);
+      final result = await GroupDiscovery(source).discover();
+
+      expect(result.isEmpty, isTrue);
+      expect(result.historyFailed, isFalse);
+      expect(result.jemaahFailed, isFalse);
+      expect(result.monthsQueried, isEmpty);
+    });
+
+    test('riwayat 500: ditandai gagal, grup tetap ditemukan dari bulan',
+        () async {
+      final source = _FakeSource(
+        historyError: Exception('500'),
+        jemaah: [_jemaah(id: 3, groupId: 1, departureDate: '2026-11-07')],
+        byMonth: {
+          '2026-11': [_group(1)],
+        },
+      );
+
+      final result = await GroupDiscovery(source).discover();
+
+      expect(result.historyFailed, isTrue);
+      expect(result.groups.map((g) => g['id']), [1]);
+    });
+
+    test('jemaah 403: riwayat tetap dipakai dan tidak ada fallback', () async {
+      final source = _FakeSource(
+        history: [_group(5)],
+        jemaahError: Exception('403'),
+      );
+
+      final result = await GroupDiscovery(source).discover();
+
+      expect(result.jemaahFailed, isTrue);
+      expect(result.groups.map((g) => g['id']), [5]);
+      expect(result.fallbackIds, isEmpty);
+      expect(result.assignedGroupIds, isEmpty);
+    });
+
+    test('timeout pada satu bulan tidak membatalkan bulan lain', () async {
+      final source = _FakeSource(
+        jemaah: [
+          _jemaah(id: 3, groupId: 1, departureDate: '2026-11-07'),
+          _jemaah(id: 4, groupId: 2, departureDate: '2026-12-20'),
+        ],
+        byMonth: {
+          '2026-11': [_group(1)],
+          '2026-12': [_group(2)],
+        },
+        monthErrors: {'2026-11': Exception('timeout')},
+      );
+
+      final result = await GroupDiscovery(source).discover();
+
+      expect(source.monthCalls, [null, '2026-11', '2026-12']);
+      expect(result.groups.map((g) => g['id']), [2]);
+      // Id 1 tidak pernah muncul di riwayat -> fallback memakai id backend.
+      expect(result.fallbackIds, [1]);
+    });
+
+    test('fallback memakai id dari backend saat grup tak ada di riwayat',
+        () async {
+      final source = _FakeSource(
+        jemaah: [_jemaah(id: 3, groupId: 9, departureDate: '2026-11-07')],
+        byMonth: const {},
+      );
+
+      final result = await GroupDiscovery(source).discover();
+
+      expect(result.groups.map((g) => g['id']), [9]);
+      expect(result.fallbackIds, [9]);
+    });
+
+    test('gagal total (riwayat + jemaah): kosong dengan dua penanda gagal',
+        () async {
+      final source = _FakeSource(
+        historyError: Exception('500'),
+        jemaahError: Exception('401'),
+      );
+
+      final result = await GroupDiscovery(source).discover();
+
+      expect(result.isEmpty, isTrue);
+      expect(result.historyFailed, isTrue);
+      expect(result.jemaahFailed, isTrue);
     });
   });
 }
