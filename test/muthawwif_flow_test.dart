@@ -24,6 +24,10 @@ class MockTravelApi extends TravelApi {
       );
 
   @override
+  Future<List<Map<String, dynamic>>> getDeparturesStrict({String? month}) =>
+      getDepartures(month: month);
+
+  @override
   Future<List<Map<String, dynamic>>> getDepartures({String? month}) async {
     return [
       {

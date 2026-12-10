@@ -26,6 +26,10 @@ class _EmptyDeparturesApi extends TravelApi {
   AppUser? get user => null;
 
   @override
+  Future<List<Map<String, dynamic>>> getDeparturesStrict({String? month}) =>
+      getDepartures(month: month);
+
+  @override
   Future<List<Map<String, dynamic>>> getDepartures({String? month}) async => [];
 }
 

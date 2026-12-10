@@ -9,6 +9,10 @@ class _GroupApi extends TravelApi {
   final List<int> trackerCalls = [];
 
   @override
+  Future<List<Map<String, dynamic>>> getDeparturesStrict({String? month}) =>
+      getDepartures(month: month);
+
+  @override
   Future<List<Map<String, dynamic>>> getDepartures({String? month}) async => groups;
 
   @override

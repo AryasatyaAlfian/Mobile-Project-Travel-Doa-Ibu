@@ -698,6 +698,15 @@ class TravelApi {
     }
   }
 
+  /// Versi strict dari [getDepartures]: error dilempar, bukan ditelan jadi [].
+  /// Dipakai layar tracker muthawwif agar bisa membedakan "tidak ada grup"
+  /// dari "request gagal" (yang harus memunculkan tombol coba lagi).
+  Future<List<Map<String, dynamic>>> getDeparturesStrict({String? month}) async {
+    final path = month != null ? '/departures?month=$month' : '/departures';
+    final json = await client.get(path);
+    return (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+  }
+
   /// Backend: GET /api/v1/jemaah (Role: admin & muthawwif)
   Future<List<Map<String, dynamic>>> getMuthawwifJemaah({String? query, int? departureGroupId}) async {
     final queryParams = <String, String>{};

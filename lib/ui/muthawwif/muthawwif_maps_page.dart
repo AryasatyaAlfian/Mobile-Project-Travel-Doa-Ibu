@@ -76,12 +76,57 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
     });
 
     try {
-      var rawGroups = await widget.api.getDepartures();
-      if (rawGroups.isEmpty) {
-        final now = DateTime.now();
-        final month = '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
-        rawGroups = await widget.api.getDepartures(month: month);
+      // 1. Riwayat keberangkatan bulan berjalan (kontrak MBE-011 dipertahankan).
+      final rawGroups = <Map<String, dynamic>>[];
+      final seenIds = <int>{};
+      void merge(List<Map<String, dynamic>> list) {
+        for (final g in list) {
+          final gid = (g['id'] as num?)?.toInt();
+          if (gid == null || !seenIds.add(gid)) continue;
+          rawGroups.add(g);
+        }
       }
+
+      try {
+        merge(await widget.api.getDeparturesStrict());
+      } catch (_) {
+        // Request riwayat gagal: bedakan dari "tidak ada grup".
+        _groupUnavailable = true;
+      }
+
+      // 2. Grup yang ditugaskan bisa berada di bulan lain. `/departures` tanpa
+      // parameter hanya mengembalikan bulan berjalan, sehingga muthawwif yang
+      // grupnya berangkat bulan lalu selalu mendapat daftar kosong. Sumber
+      // otoritatif penugasan ada di daftar jemaah bimbingan:
+      // departure_group.id + departure_date.
+      final assignedIds = <int>{};
+      final assignedMonths = <String>{};
+      try {
+        final jemaah = await widget.api.getMuthawwifJemaah();
+        assignedIds.addAll(muthawwifAssignedGroupIds(jemaah));
+        assignedMonths.addAll(muthawwifAssignedMonths(jemaah));
+      } catch (_) {
+        // Daftar jemaah gagal dimuat: lanjutkan dengan hasil riwayat.
+      }
+
+      for (final month in assignedMonths) {
+        if (assignedIds.isNotEmpty && seenIds.containsAll(assignedIds)) break;
+        try {
+          merge(await widget.api.getDeparturesStrict(month: month));
+        } catch (_) {
+          // Bulan tertentu gagal: coba bulan lain / fallback id di bawah.
+        }
+      }
+
+      // 3. Kalau grup tetap tidak muncul di riwayat mana pun, tetap bisa
+      // ditelusuri: endpoint tracker hanya butuh id, dan id itu datang dari
+      // backend lewat daftar jemaah.
+      for (final gid in assignedIds) {
+        if (seenIds.contains(gid)) continue;
+        rawGroups.add(<String, dynamic>{'id': gid});
+        seenIds.add(gid);
+      }
+
       _groups = rawGroups;
       Map<String, dynamic>? selected;
       if (rawGroups.isNotEmpty) {
@@ -1470,4 +1515,33 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
       ),
     );
   }
+}
+
+/// Bulan keberangkatan (format `YYYY-MM`) dari setiap jemaah bimbingan.
+///
+/// `/departures` tanpa parameter hanya mengembalikan bulan berjalan, sehingga
+/// grup yang berangkat bulan lalu tidak pernah ditemukan. Daftar jemaah
+/// membawa `departure_group.departure_date` yang menjadi sumber bulan aktual.
+List<String> muthawwifAssignedMonths(List<Map<String, dynamic>> jemaah) {
+  final months = <String>{};
+  for (final j in jemaah) {
+    final dg = (j['departure_group'] as Map?)?.cast<String, dynamic>();
+    if (dg == null) continue;
+    final raw = dg['departure_date'] as String?;
+    if (raw != null && raw.length >= 7) months.add(raw.substring(0, 7));
+  }
+  final list = months.toList()..sort();
+  return list;
+}
+
+/// Id grup keberangkatan yang ditugaskan ke muthawwif ini.
+Set<int> muthawwifAssignedGroupIds(List<Map<String, dynamic>> jemaah) {
+  final ids = <int>{};
+  for (final j in jemaah) {
+    final dg = (j['departure_group'] as Map?)?.cast<String, dynamic>();
+    if (dg == null) continue;
+    final gid = (dg['id'] as num?)?.toInt();
+    if (gid != null) ids.add(gid);
+  }
+  return ids;
 }
