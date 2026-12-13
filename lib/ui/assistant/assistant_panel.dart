@@ -23,6 +23,7 @@ Future<void> showAssistantPanel(
   BuildContext context, {
   required TravelApi api,
   String? userName,
+  VoidCallback? onViewPackages,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -32,7 +33,8 @@ Future<void> showAssistantPanel(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (_) => AssistantPanel(api: api, userName: userName),
+    builder: (_) =>
+        AssistantPanel(api: api, userName: userName, onViewPackages: onViewPackages),
   );
 }
 
@@ -45,10 +47,16 @@ class _Bubble {
 }
 
 class AssistantPanel extends StatefulWidget {
-  const AssistantPanel({super.key, required this.api, this.userName});
+  const AssistantPanel({
+    super.key,
+    required this.api,
+    this.userName,
+    this.onViewPackages,
+  });
 
   final TravelApi api;
   final String? userName;
+  final VoidCallback? onViewPackages;
 
   @override
   State<AssistantPanel> createState() => _AssistantPanelState();
@@ -180,6 +188,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                       },
                     ),
             ),
+            if (_showPackageCta) _packageBar(),
             if (canEscalate) _whatsAppBar(),
             _composer(),
           ],
@@ -306,6 +315,31 @@ class _AssistantPanelState extends State<AssistantPanel> {
             const Text('Asisten AI sedang mengetik...',
                 style: TextStyle(fontSize: 12.5)),
           ],
+        ),
+      ),
+    );
+  }
+
+  bool get _showPackageCta {
+    final reply = _controller.reply;
+    return reply != null &&
+        reply.hasAnswer &&
+        widget.onViewPackages != null &&
+        reply.sources.any((s) => s.isPackage);
+  }
+
+  Widget _packageBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: SizedBox(
+        width: double.infinity,
+        child: FilledButton.tonalIcon(
+          onPressed: () {
+            Navigator.of(context).maybePop();
+            widget.onViewPackages?.call();
+          },
+          icon: const Icon(Icons.travel_explore, size: 18),
+          label: const Text('Lihat Paket Umrah'),
         ),
       ),
     );

@@ -119,6 +119,7 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
             context,
             api: widget.api,
             userName: TravelApi.currentUser?.name,
+            onViewPackages: widget.onExplorePackages,
           ),
           icon: const Icon(Icons.support_agent, size: 20),
           label: const Text('Tanya Asisten'),

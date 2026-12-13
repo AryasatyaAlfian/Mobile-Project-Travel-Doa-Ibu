@@ -23,14 +23,26 @@ AssistantStatus assistantStatusFrom(String? raw) {
 }
 
 class AssistantSource {
-  const AssistantSource({required this.title, this.url, this.snippet});
+  const AssistantSource({
+    required this.title,
+    this.id,
+    this.type,
+    this.url,
+    this.snippet,
+  });
 
   final String title;
+  final String? id;
+  final String? type; // mis. "package", "faq", "manasik"
   final String? url;
   final String? snippet;
 
+  bool get isPackage => (type ?? '').toLowerCase() == 'package';
+
   factory AssistantSource.fromJson(Map<String, dynamic> json) => AssistantSource(
         title: (json['title'] ?? json['name'] ?? 'Sumber') as String,
+        id: json['id']?.toString(),
+        type: json['type'] as String?,
         url: json['url'] as String?,
         snippet: json['snippet'] as String?,
       );

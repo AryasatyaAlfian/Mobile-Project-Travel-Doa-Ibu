@@ -93,4 +93,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('belum mencantumkan kontak'), findsOneWidget);
   });
+
+  testWidgets('CTA Lihat Paket Umrah muncul hanya saat sumber package', (tester) async {
+    var opened = false;
+    final api = _api((_) async => _json({
+          'data': {
+            'status': 'answered',
+            'answer': 'Berikut paket yang tersedia.',
+            'sources': [
+              {'id': 'package-3', 'type': 'package', 'title': 'Paket Umrah 9 Hari'}
+            ],
+          }
+        }));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: AssistantPanel(api: api, onViewPackages: () => opened = true),
+      ),
+    ));
+    await tester.enterText(find.byType(TextField), 'Paket apa saja?');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(find.text('Lihat Paket Umrah'), findsOneWidget);
+    await tester.tap(find.text('Lihat Paket Umrah'));
+    await tester.pumpAndSettle();
+    expect(opened, isTrue);
+  });
+
+  testWidgets('CTA tidak muncul untuk jawaban tanpa sumber package', (tester) async {
+    final api = _api((_) async => _json({
+          'data': {'status': 'answered', 'answer': 'Manasik adalah...', 'sources': []}
+        }));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AssistantPanel(api: api, onViewPackages: () {})),
+    ));
+    await tester.enterText(find.byType(TextField), 'Apa itu manasik?');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(find.text('Lihat Paket Umrah'), findsNothing);
+  });
 }
