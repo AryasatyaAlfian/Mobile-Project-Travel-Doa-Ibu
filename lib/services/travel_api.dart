@@ -470,22 +470,41 @@ class TravelApi {
     }
   }
 
-  /// Backend: POST /api/v1/me/sos
+  /// Backend: POST /api/v1/sos (wajib header Idempotency-Key).
+  ///
+  /// Satu laporan = satu key. Retry request yang sama WAJIB memakai key yang
+  /// sama; key baru hanya untuk laporan baru. Error tidak ditelan: [ApiException]
+  /// diteruskan agar UI bisa membedakan terkirim vs gagal.
   Future<Map<String, dynamic>> sendSos({
     double? latitude,
     double? longitude,
+    double? accuracyM,
+    DateTime? recordedAt,
     String? message,
+    String? unavailableReason,
+    required String idempotencyKey,
   }) async {
-    try {
-      final json = await client.post('/me/sos', {
-        'latitude': ?latitude,
-        'longitude': ?longitude,
-        if (message != null && message.isNotEmpty) 'message': message,
-      });
-      return (json['data'] ?? json) as Map<String, dynamic>;
-    } catch (_) {
-      return {};
-    }
+    final hasFix = latitude != null &&
+        longitude != null &&
+        !(latitude == 0 && longitude == 0);
+    final payload = <String, dynamic>{
+      if (message != null && message.isNotEmpty) 'message': message,
+      if (hasFix)
+        'location': <String, dynamic>{
+          'latitude': latitude,
+          'longitude': longitude,
+          'accuracy_m': ?accuracyM,
+          'recorded_at': (recordedAt ?? DateTime.now()).toUtc().toIso8601String(),
+        }
+      else
+        'location_unavailable_reason': unavailableReason ?? 'unavailable',
+    };
+    final json = await client.postWithHeaders(
+      '/sos',
+      payload,
+      {'Idempotency-Key': idempotencyKey},
+    );
+    return (json['data'] ?? json) as Map<String, dynamic>;
   }
 
   /// Backend: GET /api/v1/me/tracker

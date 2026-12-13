@@ -65,6 +65,19 @@ class ApiClient {
     return _send(() => _http.post(_uri(path), headers: _headers(), body: jsonEncode(body ?? {})));
   }
 
+  /// POST dengan header tambahan (mis. Idempotency-Key untuk SOS).
+  Future<Map<String, dynamic>> postWithHeaders(
+    String path,
+    Map<String, dynamic> body,
+    Map<String, String> headers,
+  ) {
+    return _send(() => _http.post(
+          _uri(path),
+          headers: {..._headers(), ...headers},
+          body: jsonEncode(body),
+        ));
+  }
+
   Future<Map<String, dynamic>> patch(String path, Map<String, dynamic> body) {
     return _send(() => _http.patch(_uri(path), headers: _headers(), body: jsonEncode(body)));
   }

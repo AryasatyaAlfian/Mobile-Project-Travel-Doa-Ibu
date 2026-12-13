@@ -93,6 +93,8 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
   bool _isSosActive = false;
   Timer? _sosTimer;
   int _sosDurationSeconds = 0;
+  bool _sosSending = false;
+  String? _sosIdempotencyKey;
   bool _isSendingLocation = false;
 
   LocationTrackingState _locationState = LocationTrackingState.idle;
@@ -431,17 +433,13 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
         muthawwifName: _muthawwifName,
       );
 
-  void _triggerSos() {
+  Future<void> _triggerSos() async {
     final coords = _activeLocation;
-    if (coords == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Lokasi belum tersedia. Aktifkan lokasi lalu coba lagi.')),
-      );
-      return;
-    }
+    if (_sosSending) return;
     setState(() {
       _isSosActive = true;
       _sosDurationSeconds = 0;
+      _sosSending = true;
     });
 
     _sosTimer?.cancel();
@@ -452,24 +450,47 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
       });
     });
 
-    // Panggil API Backend POST /api/v1/me/sos
-    widget.api?.sendSos(
-      latitude: coords.latitude,
-      longitude: coords.longitude,
-      message: 'Panggilan Darurat Jemaah Lapangan - Mohon Bantuan Mutawwif Segera!',
-    );
-
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Peringatan SOS Darurat Terkirim ke Mutawwif Rombongan!',
-          style: GoogleFonts.poppins(fontWeight: FontWeight.w600),
+    // Satu key per laporan; retry memakai key yang sama agar tidak duplikat.
+    _sosIdempotencyKey ??=
+        'sos-${DateTime.now().toUtc().microsecondsSinceEpoch}-${widget.api.hashCode}';
+    try {
+      await widget.api?.sendSos(
+        latitude: coords?.latitude,
+        longitude: coords?.longitude,
+        unavailableReason: coords == null ? 'unavailable' : null,
+        message: 'Panggilan Darurat Jemaah Lapangan - Mohon Bantuan Mutawwif Segera!',
+        idempotencyKey: _sosIdempotencyKey!,
+      );
+      if (!mounted) return;
+      setState(() => _sosSending = false);
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            coords == null
+                ? 'SOS terkirim tanpa lokasi. Petugas akan menghubungi Anda.'
+                : 'SOS terkirim ke server. Petugas akan menindaklanjuti.',
+            style: GoogleFonts.poppins(fontWeight: FontWeight.w600),
+          ),
+          backgroundColor: _red,
+          duration: const Duration(seconds: 3),
         ),
-        backgroundColor: _red,
-        duration: const Duration(seconds: 3),
-      ),
-    );
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _sosSending = false);
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'SOS belum terkirim ke server. Periksa koneksi lalu coba lagi.',
+            style: GoogleFonts.poppins(),
+          ),
+          backgroundColor: const Color(0xFFB3261E),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    }
   }
 
   void _cancelSos() {
