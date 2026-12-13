@@ -29,8 +29,9 @@ void main() {
         ),
       ),
     ));
-    expect(find.textContaining('Assalamualaikum, Aminah'), findsWidgets);
-    expect(find.byType(ActionChip), findsNothing); // daftar Figma masih kosong
+    expect(find.textContaining('Aminah'), findsWidgets);
+    expect(find.byType(ActionChip), findsNWidgets(5)); // lima saran frame 669:1069
+    expect(find.text('Dokumen apa saja yang diperlukan?'), findsOneWidget);
   });
 
   testWidgets('jawaban answered tampil sebagai bubble asisten', (tester) async {

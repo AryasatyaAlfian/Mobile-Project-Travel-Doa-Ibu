@@ -8,10 +8,16 @@ import '../../services/travel_api.dart';
 import '../../services/whatsapp_contact_service.dart';
 import 'assistant_controller.dart';
 
-/// Lima saran awal WAJIB berasal dari Figma (node 669:1069).
-/// Selama frame belum diekspor, daftar dibiarkan kosong dan chip tidak
-/// dirender — jangan mengarang redaksi.
-const List<String> kAssistantSuggestions = <String>[];
+/// Lima saran awal dari frame Figma 669:1069 (dibaca visual via LUCIFER,
+/// 13 Des 2026). Urutan dan redaksi disalin apa adanya; perubahan desain
+/// wajib memperbarui daftar ini.
+const List<String> kAssistantSuggestions = <String>[
+  'Dokumen apa saja yang diperlukan?',
+  'Apa saja yang termasuk dalam paket Umrah?',
+  'Berapa lama durasi perjalanan Umrah?',
+  'Apakah ada pemandu wisata selama perjalanan?',
+  'Apakah ada manasik umrah sebelum keberangkatan?',
+];
 
 Future<void> showAssistantPanel(
   BuildContext context, {
@@ -194,13 +200,17 @@ class _AssistantPanelState extends State<AssistantPanel> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Asisten Doa Ibu',
+                const Text('Asisten AI Doa Ibu',
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                Text(
-                  name == null || name.isEmpty
-                      ? 'Siap membantu perjalanan Anda'
-                      : 'Assalamualaikum, $name',
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                Row(
+                  children: [
+                    Container(width: 7, height: 7, decoration: const BoxDecoration(color: Color(0xFF34A853), shape: BoxShape.circle)),
+                    const SizedBox(width: 5),
+                    Text(
+                      name == null || name.isEmpty ? 'Online' : 'Online · $name',
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -286,14 +296,15 @@ class _AssistantPanelState extends State<AssistantPanel> {
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          children: const [
-            SizedBox(
+          children: [
+            const SizedBox(
               width: 12,
               height: 12,
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
-            SizedBox(width: 10),
-            Text('Asisten mengetik…', style: TextStyle(fontSize: 12.5)),
+            const SizedBox(width: 10),
+            const Text('Asisten AI sedang mengetik...',
+                style: TextStyle(fontSize: 12.5)),
           ],
         ),
       ),
@@ -340,7 +351,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                 textInputAction: TextInputAction.newline,
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
-                  hintText: 'Tulis pertanyaan…',
+                  hintText: 'Tulis pertanyaan Anda...',
                   counterText: '',
                   isDense: true,
                   contentPadding:
