@@ -224,6 +224,7 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
       builder: (ctx) => AdminSosAlertDialog(
         alert: alert,
         isMuthawwif: true,
+        api: widget.api,
         onViewLocation: () {
           Navigator.pop(ctx);
           final match = _currentGroup?.members.firstWhere(

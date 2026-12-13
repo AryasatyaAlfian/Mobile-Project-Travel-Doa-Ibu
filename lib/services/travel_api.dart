@@ -687,16 +687,14 @@ class TravelApi {
     }
   }
 
-  /// Backend: GET /api/v1/sos
+  /// Backend: GET /api/v1/sos — melempar [ApiException] bila gagal.
+  ///
+  /// Versi lama menelan error menjadi `[]`, sehingga UI menampilkan
+  /// "tidak ada SOS" padahal request gagal. Jangan kembalikan perilaku itu.
   Future<List<Map<String, dynamic>>> getSosReports({String? status}) async {
     final path = status != null ? '/sos?status=$status' : '/sos';
-    try {
-      final json = await client.get(path);
-      final list = (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? [];
-      return list;
-    } catch (_) {
-      return [];
-    }
+    final json = await client.get(path);
+    return (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
   }
 
   /// Backend: GET /api/v1/departure-groups/{id}/tracker

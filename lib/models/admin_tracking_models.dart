@@ -152,9 +152,10 @@ class AdminSosAlert {
       dist = GeodesicHelper.calculateDistanceMeters(lat, lon, muthawwifLat, muthawwifLon);
     }
 
-    String locText = 'Sekitar Masjidil Haram';
+    // Jangan mengarang landmark: hanya status lokasi yang benar-benar dikirim.
+    String locText = 'Lokasi tidak tersedia';
     if (location['available'] == true && lat != null && lon != null) {
-      locText = 'Dekat Gate 79, Masjidil Haram';
+      locText = 'Lokasi terkirim';
     } else if (location['unavailable_reason'] != null) {
       locText = 'Lokasi GPS Tidak Tersedia (${location['unavailable_reason']})';
     }

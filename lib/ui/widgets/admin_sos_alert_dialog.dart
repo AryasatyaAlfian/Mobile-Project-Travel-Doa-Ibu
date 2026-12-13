@@ -3,6 +3,8 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/group_label.dart';
 import '../../models/admin_tracking_models.dart';
+import '../../services/travel_api.dart';
+import '../sos/sos_pages.dart';
 
 /// Modal Alert Pop-up Darurat ketika jemaah pertama kali mengaktifkan SOS (Gambar 2).
 class AdminSosAlertDialog extends StatelessWidget {
@@ -14,6 +16,7 @@ class AdminSosAlertDialog extends StatelessWidget {
     required this.onCallMuthawwif,
     this.isMuthawwif = false,
     this.onDirections,
+    this.api,
   });
 
   final AdminSosAlert alert;
@@ -22,6 +25,10 @@ class AdminSosAlertDialog extends StatelessWidget {
   final VoidCallback onCallMuthawwif;
   final bool isMuthawwif;
   final VoidCallback? onDirections;
+
+  /// Bila diisi, popup menampilkan aksi penanganan (acknowledge/resolve)
+  /// yang benar-benar memanggil backend.
+  final TravelApi? api;
 
   static const Color _red = Color(0xFFD32F2F);
   static const Color _gold = Color(0xFFECC485);
@@ -213,6 +220,7 @@ class AdminSosAlertDialog extends StatelessWidget {
                 ),
               ],
             ),
+            if (api != null) SosHandlingActions(api: api!, report: alert),
           ],
         ),
       ),

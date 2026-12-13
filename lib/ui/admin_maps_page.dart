@@ -244,6 +244,7 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
       barrierDismissible: true,
       builder: (ctx) => AdminSosAlertDialog(
         alert: alert,
+        api: widget.api,
         onViewLocation: () {
           Navigator.of(ctx).pop();
           _focusOnSosAlert(alert);
