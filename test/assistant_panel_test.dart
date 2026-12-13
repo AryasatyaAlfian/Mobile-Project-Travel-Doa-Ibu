@@ -133,4 +133,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Lihat Paket Umrah'), findsNothing);
   });
+
+  testWidgets('kartu paket dari katalog resmi untuk sumber package-<id>', (tester) async {
+    final api = _api((req) async {
+      if (req.url.path.contains('/packages')) {
+        return _json({
+          'data': [
+            {
+              'id': 3,
+              'name': 'Paket Umrah 9 Hari',
+              'slug': 'paket-umrah-9-hari',
+              'formatted_price': 'Rp 32.500.000',
+              'duration': '9 Hari',
+            }
+          ],
+          'meta': {'current_page': 1, 'last_page': 1}
+        });
+      }
+      return _json({
+        'data': {
+          'status': 'answered',
+          'answer': 'Ada beberapa paket.',
+          'sources': [
+            {'id': 'package-3', 'type': 'package', 'title': 'Paket Umrah'}
+          ],
+        }
+      });
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AssistantPanel(api: api, onViewPackages: () {})),
+    ));
+    await tester.enterText(find.byType(TextField), 'Paket?');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(find.text('Paket Umrah 9 Hari'), findsOneWidget);
+    expect(find.textContaining('32.500.000'), findsOneWidget);
+  });
+
+  testWidgets('id package malformed tidak membuat kartu', (tester) async {
+    var packagesCalled = false;
+    final api = _api((req) async {
+      if (req.url.path.contains('/packages')) {
+        packagesCalled = true;
+        return _json({'data': [], 'meta': {}});
+      }
+      return _json({
+        'data': {
+          'status': 'answered',
+          'answer': 'Teks saja.',
+          'sources': [
+            {'id': 'package-abc', 'type': 'package', 'title': 'X'}
+          ],
+        }
+      });
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AssistantPanel(api: api, onViewPackages: () {})),
+    ));
+    await tester.enterText(find.byType(TextField), 'Paket?');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(packagesCalled, isFalse);
+  });
 }

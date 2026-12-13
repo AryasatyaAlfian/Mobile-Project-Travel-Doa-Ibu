@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/assistant_models.dart';
+import '../../models/models.dart';
 import '../../models/muthawwif_contact_info.dart';
 import '../../services/assistant_api.dart';
 import '../../services/travel_api.dart';
@@ -39,11 +40,21 @@ Future<void> showAssistantPanel(
 }
 
 class _Bubble {
-  _Bubble.user(this.text) : fromUser = true, tone = null;
-  _Bubble.assistant(this.text, {this.tone}) : fromUser = false;
+  _Bubble.user(this.text)
+      : fromUser = true,
+        tone = null,
+        cards = const [];
+  _Bubble.assistant(this.text, {this.tone})
+      : fromUser = false,
+        cards = const [];
+  _Bubble.cards(this.cards)
+      : fromUser = false,
+        tone = null,
+        text = '';
   final String text;
   final bool fromUser;
   final AssistantStatus? tone;
+  final List<TravelPackage> cards;
 }
 
 class AssistantPanel extends StatefulWidget {
@@ -69,6 +80,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
   final ScrollController _scroll = ScrollController();
   final List<_Bubble> _messages = [];
   String? _contactNote;
+  int _cardSeq = 0;
 
   @override
   void dispose() {
@@ -106,6 +118,33 @@ class _AssistantPanelState extends State<AssistantPanel> {
           tone: reply.status,
         ));
       }
+    });
+    _scrollDown();
+    if (reply != null && reply.hasAnswer) await _loadCards(reply);
+  }
+
+  /// Kartu paket hanya dari katalog resmi: sumber `package-<id>` dipetakan ke
+  /// id paket yang benar-benar ada di API. Tidak ada tebakan dari teks.
+  Future<void> _loadCards(AssistantReply reply) async {
+    final ids = <int>{};
+    for (final s in reply.sources) {
+      if (!s.isPackage) continue;
+      final m = RegExp(r'^package-(\d+)$').firstMatch((s.id ?? '').trim());
+      if (m != null) ids.add(int.parse(m.group(1)!));
+    }
+    if (ids.isEmpty) return;
+    final seq = ++_cardSeq;
+    List<TravelPackage> all;
+    try {
+      all = await widget.api.allPackages();
+    } catch (_) {
+      return; // gagal katalog: jawaban tetap, tanpa kartu palsu
+    }
+    if (!mounted || seq != _cardSeq) return;
+    final matched = all.where((p) => ids.contains(p.id)).toList();
+    if (matched.isEmpty) return;
+    setState(() {
+      _messages.add(_Bubble.cards(matched));
     });
     _scrollDown();
   }
@@ -265,6 +304,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
   }
 
   Widget _bubble(_Bubble m) {
+    if (m.cards.isNotEmpty) return _cardList(m.cards);
     final isUser = m.fromUser;
     final errorTone = m.tone == AssistantStatus.unavailable;
     return Align(
@@ -288,6 +328,74 @@ class _AssistantPanelState extends State<AssistantPanel> {
             height: 1.4,
             color: isUser ? Colors.white : const Color(0xFF1F1F1F),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _cardList(List<TravelPackage> cards) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final p in cards) _packageCard(p),
+      ],
+    );
+  }
+
+  Widget _packageCard(TravelPackage p) {
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE3E8EC)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: widget.onViewPackages,
+        child: Row(
+          children: [
+            if (p.image != null && p.image!.isNotEmpty)
+              Image.network(
+                p.image!,
+                width: 84,
+                height: 84,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) =>
+                    const SizedBox(width: 84, height: 84),
+              ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(p.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    Text(
+                      [
+                        if (p.duration != null && p.duration!.isNotEmpty)
+                          p.duration!,
+                        p.formattedPrice,
+                      ].join(' · '),
+                      style: TextStyle(
+                          fontSize: 11.5, color: Colors.grey.shade700),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text('Lihat Paket Umrah',
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF0E75BB),
+                            fontWeight: FontWeight.w600)),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
