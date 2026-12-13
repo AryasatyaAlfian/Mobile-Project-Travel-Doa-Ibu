@@ -737,22 +737,29 @@ class TravelApi {
   }
 
   /// Backend: PATCH /api/v1/sos/{id}/handling
+  /// Melempar [ApiException] bila gagal: kegagalan simpan TIDAK boleh tampil
+  /// sebagai "selesai" (AC MFE-028). Konflik status datang sebagai 409.
   Future<Map<String, dynamic>> handleSosReport(
     int sosReportId, {
     required String action,
     required String expectedStatus,
     String? note,
   }) async {
-    try {
-      final json = await client.patch('/sos/$sosReportId/handling', {
-        'action': action,
-        'expected_status': expectedStatus,
-        if (note != null && note.isNotEmpty) 'note': note,
-      });
-      return (json['data'] as Map<String, dynamic>?) ?? {};
-    } catch (_) {
-      return {};
-    }
+    assert(action == 'acknowledge' || action == 'resolve');
+    final json = await client.patch('/sos/$sosReportId/handling', {
+      'action': action,
+      'expected_status': expectedStatus,
+      if (note != null && note.isNotEmpty) 'note': note,
+    });
+    return (json['data'] as Map<String, dynamic>?) ?? {};
+  }
+
+  /// Versi ketat dari [getSosReports]: kegagalan jaringan/izin tidak lagi
+  /// berubah menjadi daftar kosong yang menipu (false empty state).
+  Future<List<Map<String, dynamic>>> getSosReportsStrict({String? status}) async {
+    final path = status != null ? '/sos?status=$status' : '/sos';
+    final json = await client.get(path);
+    return (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
   }
 
   /// Backend: GET /api/v1/muthawwif
