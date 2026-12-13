@@ -86,7 +86,7 @@ class MockTravelApi extends TravelApi {
   }
 
   @override
-  Future<List<Map<String, dynamic>>> getSosReports({String? status}) async {
+  Future<List<Map<String, dynamic>>> getSosReports({String? status, int? page, int perPage = 20}) async {
     return [];
   }
 

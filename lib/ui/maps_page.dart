@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../core/coordinates.dart';
+import '../services/sos_intent.dart';
 import '../services/travel_api.dart';
 import '../services/location_tracking_service.dart';
 import 'maps_my_location_sheet.dart';
@@ -94,7 +95,6 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
   Timer? _sosTimer;
   int _sosDurationSeconds = 0;
   bool _sosSending = false;
-  String? _sosIdempotencyKey;
   bool _isSendingLocation = false;
 
   LocationTrackingState _locationState = LocationTrackingState.idle;
@@ -163,6 +163,21 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     LocationTrackingService.instance.permissionPermanentlyDenied
         .addListener(_onPermissionFlagsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeStartLocation());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _resumePendingSos());
+  }
+
+  /// Kirim ulang intent SOS yang tertunda dari sesi/restart sebelumnya.
+  Future<void> _resumePendingSos() async {
+    final api = widget.api;
+    if (api == null) return;
+    final sender = SosSender(api);
+    final outcome = await sender.resumePending(TravelApi.currentUser?.id ?? 0);
+    if (outcome == null || !mounted) return;
+    if (outcome.isSuccess) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('SOS sebelumnya sudah terkirim ke server.')),
+      );
+    }
   }
 
   @override
@@ -450,17 +465,33 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
       });
     });
 
-    // Satu key per laporan; retry memakai key yang sama agar tidak duplikat.
-    _sosIdempotencyKey ??=
-        'sos-${DateTime.now().toUtc().microsecondsSinceEpoch}-${widget.api.hashCode}';
-    try {
-      await widget.api?.sendSos(
-        latitude: coords?.latitude,
-        longitude: coords?.longitude,
-        unavailableReason: coords == null ? 'unavailable' : null,
-        message: 'Panggilan Darurat Jemaah Lapangan - Mohon Bantuan Mutawwif Segera!',
-        idempotencyKey: _sosIdempotencyKey!,
+    // Intent dipersistenkan: retry (bahkan setelah restart) memakai key+payload
+    // identik, bukan posisi GPS terbaru.
+    final sender = SosSender(widget.api!);
+    final outcome = await sender.send(
+      userId: TravelApi.currentUser?.id ?? 0,
+      latitude: coords?.latitude,
+      longitude: coords?.longitude,
+      unavailableReason: coords == null ? 'unavailable' : null,
+      message: 'Panggilan Darurat Jemaah Lapangan - Mohon Bantuan Mutawwif Segera!',
+    );
+    if (!outcome.isSuccess) {
+      if (!mounted) return;
+      setState(() => _sosSending = false);
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            outcome.message ?? 'SOS belum terkirim. Coba lagi.',
+            style: GoogleFonts.poppins(),
+          ),
+          backgroundColor: const Color(0xFFB3261E),
+          duration: const Duration(seconds: 4),
+        ),
       );
+      return;
+    }
+    try {
       if (!mounted) return;
       setState(() => _sosSending = false);
       ScaffoldMessenger.of(context).clearSnackBars();

@@ -499,6 +499,14 @@ class TravelApi {
       else
         'location_unavailable_reason': unavailableReason ?? 'unavailable',
     };
+    return sendSosPayload(idempotencyKey: idempotencyKey, payload: payload);
+  }
+
+  /// Kirim payload SOS apa adanya (dipakai retry intent yang dipersistenkan).
+  Future<Map<String, dynamic>> sendSosPayload({
+    required String idempotencyKey,
+    required Map<String, dynamic> payload,
+  }) async {
     final json = await client.postWithHeaders(
       '/sos',
       payload,
@@ -691,9 +699,16 @@ class TravelApi {
   ///
   /// Versi lama menelan error menjadi `[]`, sehingga UI menampilkan
   /// "tidak ada SOS" padahal request gagal. Jangan kembalikan perilaku itu.
-  Future<List<Map<String, dynamic>>> getSosReports({String? status}) async {
-    final path = status != null ? '/sos?status=$status' : '/sos';
-    final json = await client.get(path);
+  Future<List<Map<String, dynamic>>> getSosReports({
+    String? status,
+    int? page,
+    int perPage = 20,
+  }) async {
+    final json = await client.get('/sos', query: {
+      if (status != null && status.isNotEmpty) 'status': status,
+      'page': ?page,
+      'per_page': perPage,
+    });
     return (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
   }
 
@@ -754,11 +769,11 @@ class TravelApi {
 
   /// Versi ketat dari [getSosReports]: kegagalan jaringan/izin tidak lagi
   /// berubah menjadi daftar kosong yang menipu (false empty state).
-  Future<List<Map<String, dynamic>>> getSosReportsStrict({String? status}) async {
-    final path = status != null ? '/sos?status=$status' : '/sos';
-    final json = await client.get(path);
-    return (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
-  }
+  Future<List<Map<String, dynamic>>> getSosReportsStrict({
+    String? status,
+    int? page,
+    int perPage = 20,
+  }) => getSosReports(status: status, page: page, perPage: perPage);
 
   /// Backend: GET /api/v1/muthawwif
   Future<List<Map<String, dynamic>>> getMuthawwifList() async {

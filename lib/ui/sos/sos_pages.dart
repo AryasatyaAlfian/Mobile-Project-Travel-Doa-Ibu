@@ -46,6 +46,10 @@ class _SosListPageState extends State<SosListPage> {
   bool _loading = true;
   String? _error;
   List<AdminSosAlert> _reports = const [];
+  int _page = 1;
+  bool _hasMore = true;
+  bool _loadingMore = false;
+  String? _pageError;
 
   @override
   void initState() {
@@ -53,31 +57,60 @@ class _SosListPageState extends State<SosListPage> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool reset = true}) async {
     setState(() {
-      _loading = true;
-      _error = null;
+      if (reset) {
+        _loading = true;
+        _error = null;
+        _page = 1;
+        _hasMore = true;
+        _pageError = null;
+      } else {
+        _loadingMore = true;
+        _pageError = null;
+      }
     });
     try {
-      final raw = await widget.api.getSosReportsStrict();
+      final raw = await widget.api.getSosReportsStrict(page: reset ? 1 : _page + 1, perPage: 20);
       if (!mounted) return;
+      final incoming = raw.map((e) => AdminSosAlert.fromJson(e)).toList();
       setState(() {
-        _reports = raw.map((e) => AdminSosAlert.fromJson(e)).toList();
+        if (reset) {
+          _reports = incoming;
+          _page = 1;
+        } else {
+          final ids = _reports.map((r) => r.id).toSet();
+          _reports = [..._reports, ...incoming.where((r) => !ids.contains(r.id))];
+          _page = _page + 1;
+        }
+        _hasMore = incoming.length >= 20;
         _loading = false;
+        _loadingMore = false;
       });
     } on ApiException catch (e) {
       if (!mounted) return;
+      final msg = e.statusCode == 401 || e.statusCode == 403
+          ? 'Anda tidak punya akses ke laporan SOS ini.'
+          : 'Laporan SOS gagal dimuat (${e.statusCode ?? 'jaringan'}).';
       setState(() {
-        _loading = false;
-        _error = e.statusCode == 401 || e.statusCode == 403
-            ? 'Anda tidak punya akses ke laporan SOS ini.'
-            : 'Laporan SOS gagal dimuat (${e.statusCode ?? 'jaringan'}).';
+        if (reset) {
+          _loading = false;
+          _error = msg;
+        } else {
+          _loadingMore = false;
+          _pageError = msg; // data lama tetap tampil
+        }
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _loading = false;
-        _error = 'Laporan SOS gagal dimuat. Periksa koneksi lalu coba lagi.';
+        if (reset) {
+          _loading = false;
+          _error = 'Laporan SOS gagal dimuat. Periksa koneksi lalu coba lagi.';
+        } else {
+          _loadingMore = false;
+          _pageError = 'Halaman berikutnya gagal dimuat.';
+        }
       });
     }
   }
@@ -115,9 +148,29 @@ class _SosListPageState extends State<SosListPage> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView.separated(
-        itemCount: _reports.length,
+        itemCount: _reports.length + ((_hasMore || _pageError != null) ? 1 : 0),
         separatorBuilder: (_, _) => const Divider(height: 1),
         itemBuilder: (context, i) {
+          if (i == _reports.length) {
+            return Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                children: [
+                  if (_pageError != null) ...[
+                    Text(_pageError!, style: const TextStyle(color: Colors.red)),
+                    const SizedBox(height: 8),
+                  ],
+                  if (_loadingMore)
+                    const CircularProgressIndicator()
+                  else if (_hasMore)
+                    OutlinedButton(
+                      onPressed: () => _load(reset: false),
+                      child: const Text('Muat lebih banyak'),
+                    ),
+                ],
+              ),
+            );
+          }
           final r = _reports[i];
           return ListTile(
             leading: Icon(
