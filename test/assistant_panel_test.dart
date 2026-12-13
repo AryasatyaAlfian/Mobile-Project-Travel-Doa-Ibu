@@ -1,0 +1,95 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+import 'package:mobile_project_doa_ibu/core/api_client.dart';
+import 'package:mobile_project_doa_ibu/services/travel_api.dart';
+import 'package:mobile_project_doa_ibu/ui/assistant/assistant_panel.dart';
+
+TravelApi _api(Future<http.Response> Function(http.Request) handler) => TravelApi(
+      ApiClient(httpClient: MockClient(handler), baseUrl: 'https://staging.test/api/v1'),
+    );
+
+http.Response _json(Object body, [int code = 200]) => http.Response(
+      jsonEncode(body),
+      code,
+      headers: {'content-type': 'application/json'},
+    );
+
+void main() {
+  testWidgets('sapaan memakai nama akun, chip saran tidak dikarang', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: AssistantPanel(
+          api: _api((_) async => _json({'data': {}})),
+          userName: 'Aminah',
+        ),
+      ),
+    ));
+    expect(find.textContaining('Assalamualaikum, Aminah'), findsWidgets);
+    expect(find.byType(ActionChip), findsNothing); // daftar Figma masih kosong
+  });
+
+  testWidgets('jawaban answered tampil sebagai bubble asisten', (tester) async {
+    final api = _api((req) async => _json({
+          'data': {
+            'status': 'answered',
+            'answer': 'Manasik adalah bimbingan ibadah sebelum keberangkatan.',
+            'sources': [],
+          }
+        }));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: AssistantPanel(api: api))));
+    await tester.enterText(find.byType(TextField), 'Apa itu manasik?');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('bimbingan ibadah'), findsOneWidget);
+  });
+
+  testWidgets('unknown tidak ditampilkan sebagai jawaban resmi', (tester) async {
+    final api = _api((_) async => _json({
+          'data': {'status': 'unknown', 'message': 'Belum ada informasi.', 'escalation': true}
+        }));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: AssistantPanel(api: api))));
+    await tester.enterText(find.byType(TextField), 'Hotel?');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Belum ada informasi'), findsOneWidget);
+    expect(find.textContaining('Hubungi Muthawwif'), findsOneWidget);
+  });
+
+  testWidgets('503 menampilkan status tidak tersedia, bukan jawaban', (tester) async {
+    final api = _api((_) async => _json({'message': 'Layanan sibuk'}, 503));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: AssistantPanel(api: api))));
+    await tester.enterText(find.byType(TextField), 'Halo');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Layanan sibuk'), findsOneWidget);
+  });
+
+  testWidgets('kontak kosong menampilkan alasan jujur tanpa nomor', (tester) async {
+    final api = _api((req) async {
+      if (req.url.path.contains('muthawwif/contact')) {
+        return _json({
+          'data': {'available': false, 'reason': 'no_contact'}
+        });
+      }
+      return _json({
+        'data': {'status': 'unknown', 'message': 'Tidak ada info.', 'escalation': true}
+      });
+    });
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: AssistantPanel(api: api))));
+    await tester.enterText(find.byType(TextField), 'Tanya');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Hubungi Muthawwif'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('belum mencantumkan kontak'), findsOneWidget);
+  });
+}

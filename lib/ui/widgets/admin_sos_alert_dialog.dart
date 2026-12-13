@@ -221,6 +221,20 @@ class AdminSosAlertDialog extends StatelessWidget {
               ],
             ),
             if (api != null) SosHandlingActions(api: api!, report: alert),
+            if (api != null)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => SosListPage(api: api!),
+                      ),
+                    );
+                  },
+                  child: const Text('Semua laporan SOS'),
+                ),
+              ),
           ],
         ),
       ),

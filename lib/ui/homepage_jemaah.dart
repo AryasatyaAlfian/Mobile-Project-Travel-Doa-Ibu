@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../models/models.dart';
 import '../services/travel_api.dart';
+import 'assistant/assistant_panel.dart';
 import 'package_detail_page.dart';
 
 /// Home page sesuai Figma "homepage" (lebar 402).
@@ -112,6 +113,16 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
       value: SystemUiOverlayStyle.dark,
       child: Scaffold(
         backgroundColor: _bg,
+        floatingActionButton: FloatingActionButton.extended(
+          heroTag: 'assistant-launcher',
+          onPressed: () => showAssistantPanel(
+            context,
+            api: widget.api,
+            userName: TravelApi.currentUser?.name,
+          ),
+          icon: const Icon(Icons.support_agent, size: 20),
+          label: const Text('Tanya Asisten'),
+        ),
         body: FutureBuilder<List<TravelPackage>>(
           future: _packagesFuture,
           builder: (context, snapshot) {

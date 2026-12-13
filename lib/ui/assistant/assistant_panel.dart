@@ -1,0 +1,365 @@
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../models/assistant_models.dart';
+import '../../models/muthawwif_contact_info.dart';
+import '../../services/assistant_api.dart';
+import '../../services/travel_api.dart';
+import '../../services/whatsapp_contact_service.dart';
+import 'assistant_controller.dart';
+
+/// Lima saran awal WAJIB berasal dari Figma (node 669:1069).
+/// Selama frame belum diekspor, daftar dibiarkan kosong dan chip tidak
+/// dirender — jangan mengarang redaksi.
+const List<String> kAssistantSuggestions = <String>[];
+
+Future<void> showAssistantPanel(
+  BuildContext context, {
+  required TravelApi api,
+  String? userName,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (_) => AssistantPanel(api: api, userName: userName),
+  );
+}
+
+class _Bubble {
+  _Bubble.user(this.text) : fromUser = true, tone = null;
+  _Bubble.assistant(this.text, {this.tone}) : fromUser = false;
+  final String text;
+  final bool fromUser;
+  final AssistantStatus? tone;
+}
+
+class AssistantPanel extends StatefulWidget {
+  const AssistantPanel({super.key, required this.api, this.userName});
+
+  final TravelApi api;
+  final String? userName;
+
+  @override
+  State<AssistantPanel> createState() => _AssistantPanelState();
+}
+
+class _AssistantPanelState extends State<AssistantPanel> {
+  late final AssistantController _controller =
+      AssistantController(AssistantApi(widget.api.client));
+  final TextEditingController _input = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+  final List<_Bubble> _messages = [];
+  String? _contactNote;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send([String? preset]) async {
+    final text = (preset ?? _input.text).trim();
+    if (text.isEmpty || _controller.isBusy) return;
+    _input.clear();
+    setState(() {
+      _messages.add(_Bubble.user(text));
+      _contactNote = null;
+    });
+    _scrollDown();
+    await _controller.ask(text);
+    if (!mounted) return;
+    final reply = _controller.reply;
+    setState(() {
+      if (reply != null && reply.hasAnswer) {
+        _messages.add(_Bubble.assistant(reply.answer!));
+      } else if (_controller.state == AssistantChatState.error) {
+        _messages.add(_Bubble.assistant(
+          _controller.errorMessage ?? 'Jawaban belum diterima.',
+          tone: AssistantStatus.unavailable,
+        ));
+      } else if (reply != null) {
+        _messages.add(_Bubble.assistant(
+          reply.message?.trim().isNotEmpty == true
+              ? reply.message!.trim()
+              : _statusText(reply.status),
+          tone: reply.status,
+        ));
+      }
+    });
+    _scrollDown();
+  }
+
+  String _statusText(AssistantStatus s) {
+    switch (s) {
+      case AssistantStatus.unknown:
+        return 'Asisten belum punya informasi resmi untuk pertanyaan ini.';
+      case AssistantStatus.outOfScope:
+        return 'Pertanyaan ini di luar cakupan layanan.';
+      case AssistantStatus.unavailable:
+        return 'Layanan asisten sedang tidak tersedia. Coba lagi nanti.';
+      case AssistantStatus.answered:
+        return '';
+    }
+  }
+
+  void _scrollDown() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scroll.hasClients) return;
+      _scroll.animateTo(
+        _scroll.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  Future<bool> _launch(Uri uri) =>
+      launchUrl(uri, mode: LaunchMode.externalApplication);
+
+  Future<void> _openWhatsApp() async {
+    final service = WhatsAppContactService(widget.api.client, opener: _launch);
+    MuthawwifContactInfo? info;
+    try {
+      info = await service.fetch();
+    } catch (_) {
+      info = null;
+    }
+    if (!mounted) return;
+    if (info == null) {
+      setState(() => _contactNote =
+          'Kontak muthawwif belum bisa dimuat. Periksa koneksi lalu coba lagi.');
+      return;
+    }
+    if (!info.hasUsableWhatsApp) {
+      setState(() => _contactNote = info!.unavailableLabel);
+      return;
+    }
+    final opened = await service.openWhatsApp(info);
+    if (!mounted) return;
+    setState(() => _contactNote = opened
+        ? 'Membuka WhatsApp muthawwif. Tidak ada pesan yang dikirim otomatis.'
+        : 'WhatsApp tidak bisa dibuka di perangkat ini.');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final insets = MediaQuery.of(context).viewInsets.bottom;
+    final canEscalate = _controller.reply?.canEscalate == true ||
+        _controller.state == AssistantChatState.unavailable;
+    return Padding(
+      padding: EdgeInsets.only(bottom: insets),
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.86,
+        child: Column(
+          children: [
+            _header(),
+            const Divider(height: 1),
+            Expanded(
+              child: _messages.isEmpty
+                  ? _emptyState()
+                  : ListView.builder(
+                      controller: _scroll,
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                      itemCount: _messages.length + (_controller.isBusy ? 1 : 0),
+                      itemBuilder: (context, i) {
+                        if (i == _messages.length) return _typing();
+                        return _bubble(_messages[i]);
+                      },
+                    ),
+            ),
+            if (canEscalate) _whatsAppBar(),
+            _composer(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _header() {
+    final name = widget.userName?.trim();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 14, 8, 12),
+      child: Row(
+        children: [
+          const CircleAvatar(radius: 18, child: Icon(Icons.support_agent, size: 20)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Asisten Doa Ibu',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                Text(
+                  name == null || name.isEmpty
+                      ? 'Siap membantu perjalanan Anda'
+                      : 'Assalamualaikum, $name',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Tutup',
+            onPressed: () => Navigator.of(context).maybePop(),
+            icon: const Icon(Icons.close),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _emptyState() {
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Text(
+          widget.userName?.trim().isNotEmpty == true
+              ? 'Assalamualaikum, ${widget.userName!.trim()}. Ada yang bisa dibantu?'
+              : 'Ada yang bisa dibantu?',
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Tanyakan seputar manasik, doa, jadwal, hotel, atau paket. Jangan kirim dokumen pribadi (paspor/NIK) ke asisten.',
+          style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700),
+        ),
+        if (kAssistantSuggestions.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final s in kAssistantSuggestions)
+                ActionChip(label: Text(s), onPressed: () => _send(s)),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _bubble(_Bubble m) {
+    final isUser = m.fromUser;
+    final errorTone = m.tone == AssistantStatus.unavailable;
+    return Align(
+      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        constraints: const BoxConstraints(maxWidth: 520),
+        decoration: BoxDecoration(
+          color: isUser
+              ? const Color(0xFF0E75BB)
+              : errorTone
+                  ? const Color(0xFFFFF3E0)
+                  : const Color(0xFFF2F5F7),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: SelectableText(
+          m.text,
+          style: TextStyle(
+            fontSize: 13.5,
+            height: 1.4,
+            color: isUser ? Colors.white : const Color(0xFF1F1F1F),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _typing() {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF2F5F7),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            SizedBox(width: 10),
+            Text('Asisten mengetik…', style: TextStyle(fontSize: 12.5)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _whatsAppBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OutlinedButton.icon(
+            onPressed: _openWhatsApp,
+            icon: const Icon(Icons.chat, size: 18),
+            label: const Text('Hubungi Muthawwif via WhatsApp'),
+          ),
+          if (_contactNote != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(_contactNote!,
+                  style: TextStyle(fontSize: 11.5, color: Colors.grey.shade700)),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _composer() {
+    final canSend = _input.text.trim().isNotEmpty && !_controller.isBusy;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _input,
+                minLines: 1,
+                maxLines: 4,
+                maxLength: 1000,
+                textInputAction: TextInputAction.newline,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  hintText: 'Tulis pertanyaan…',
+                  counterText: '',
+                  isDense: true,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filled(
+              tooltip: 'Kirim',
+              onPressed: canSend ? () => _send() : null,
+              icon: const Icon(Icons.send, size: 20),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
