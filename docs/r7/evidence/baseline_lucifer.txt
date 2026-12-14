@@ -1,0 +1,13 @@
+W5 baseline — LUCIFER C:\Users\syahr\protein-r7-w5
+Source: worktree 6aa7e0a78a8e9cd3395eaf06f716c2327275cc0a (tar wt-r7-w5.tgz)
+Flutter 3.41.2 • channel stable • Dart 3.11.0
+
+PUBGET_RC=0
+ANALYZE_RC=0
+Analyzing protein-r7-w5...
+No issues found! (ran in 71.0s)
+
+TEST_RC=0
+01:24 +565: C:/Users/syahr/protein-r7-w5/test/ui_polish_test.dart: D-6 privasi nomor telepon muthawwif tidak melihat nomor telepon + tercatat di log
+01:24 +566: C:/Users/syahr/protein-r7-w5/test/ui_polish_test.dart: D-6 privasi nomor telepon admin tetap melihat nomor telepon
+01:24 +567: All tests passed!
