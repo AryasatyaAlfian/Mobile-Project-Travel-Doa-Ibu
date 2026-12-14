@@ -248,7 +248,12 @@ class _RegisterPageState extends State<RegisterPage> {
     try {
       final idToken = await (widget.googleAuth ?? GoogleSignInAuthService.instance)
           .authenticateIdToken();
-      if (!mounted || idToken == null) return;
+      if (!mounted) return;
+      if (idToken == null) {
+        // Sebelumnya diam tanpa pesan (laporan QA: "tidak terjadi apa-apa"). Sama dengan halaman login.
+        _showError(GoogleSignInAuthService.cancelledMessage);
+        return;
+      }
       await widget.api.loginWithGoogle(idToken);
       if (!mounted) return;
 

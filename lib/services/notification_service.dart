@@ -30,7 +30,7 @@ class NotificationService {
 
     try {
       await _plugin.initialize(
-        initSettings,
+        settings: initSettings,
         onDidReceiveNotificationResponse: (response) {
           onNotificationTapped?.call(response.payload);
         },
@@ -81,10 +81,10 @@ class NotificationService {
 
     try {
       await _plugin.show(
-        id,
-        title,
-        body,
-        notificationDetails,
+        id: id,
+        title: title,
+        body: body,
+        notificationDetails: notificationDetails,
         payload: payload,
       );
     } catch (_) {
