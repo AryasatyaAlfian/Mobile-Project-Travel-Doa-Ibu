@@ -77,20 +77,39 @@ void main() {
         name: 'Siti Aminah',
         locationText: 'Dekat Gate 79',
         distanceToMuthawwifMeters: 650,
+        latitude: 21.4225,
+        longitude: 39.8262,
       );
       expect(safeMember.initials, equals('SA'));
       expect(safeMember.isOutOfRadius, isFalse);
-      expect(safeMember.statusBadgeLabel, equals('Aman'));
+      // Audit 4a093f8: tanpa timestamp layak, posisi bukan keadaan terkini.
+      expect(safeMember.statusBadgeLabel, isNot(equals('Aman')));
+      expect(safeMember.statusBadgeLabel, contains('Lokasi terakhir'));
+
+      final freshMember = AdminTrackingMember(
+        id: 3,
+        name: 'Siti Aminah',
+        locationText: 'Dekat Gate 79',
+        distanceToMuthawwifMeters: 650,
+        latitude: 21.4225,
+        longitude: 39.8262,
+        updatedAt: DateTime.now().subtract(const Duration(seconds: 10)),
+      );
+      expect(freshMember.statusBadgeLabel, equals('Aman'));
 
       final outMember = AdminTrackingMember(
         id: 2,
         name: 'Rina Kartika',
         locationText: 'Ajyad',
         distanceToMuthawwifMeters: 2400,
+        latitude: 21.4300,
+        longitude: 39.8400,
       );
       expect(outMember.initials, equals('RK'));
       expect(outMember.isOutOfRadius, isTrue);
-      expect(outMember.statusBadgeLabel, equals('Di luar · 2,4 km'));
+      // Tanpa timestamp layak, status luar radius dilaporkan sebagai lokasi
+      // terakhir (audit 4a093f8), bukan keadaan terkini.
+      expect(outMember.statusBadgeLabel, equals('Lokasi terakhir · di luar'));
     });
   });
 
@@ -260,6 +279,7 @@ void main() {
         city: 'Makkah',
         muthawwifId: 1,
         muthawwifName: 'Ust. Ahmad Fauzi',
+        muthawwifPhone: '081200000009',
         totalJemaah: 24,
         safeCount: 23,
         outOfRadiusCount: 0,

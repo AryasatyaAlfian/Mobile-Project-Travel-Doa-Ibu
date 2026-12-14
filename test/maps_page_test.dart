@@ -31,7 +31,13 @@ void main() {
           }
           if (request.url.path.contains('/me/tracker')) {
             return http.Response(
-              '{"status":"success","data":{"identity":{"name":"Zara Anselma"},"group":{"code":"AGR8598"}}}',
+              '{"status":"success","data":{"identity":{"name":"Zara Anselma"},"group":{"code":"AGR8598"},"last_location":{"latitude":21.4225,"longitude":39.8262}}}',
+              200,
+            );
+          }
+          if (request.url.path.contains('/me/muthawwif')) {
+            return http.Response(
+              '{"data":{"id":2,"name":"Ust. Ahmad Fauzi","phone":"081234567890"}}',
               200,
             );
           }
@@ -72,7 +78,7 @@ void main() {
       // Verifikasi komponen peta & header
       expect(find.byType(MapsCanvasView), findsOneWidget);
       expect(find.text('Hi, Zara'), findsOneWidget);
-      expect(find.text('Live Tracking'), findsOneWidget);
+      expect(find.text('Menunggu lokasi'), findsOneWidget);
       expect(find.text('Check In'), findsOneWidget);
       expect(find.text('SOS'), findsOneWidget);
 
@@ -172,10 +178,7 @@ void main() {
       expect(find.byType(MapsTrackMuthawwifView), findsOneWidget);
       expect(find.text('Lacak Mutawwif'), findsOneWidget);
       expect(find.text('Ust. Ahmad Fauzi'), findsOneWidget);
-      expect(find.text('Gerbang King Abdul Aziz (Gate 1)'), findsOneWidget);
-      expect(find.text('1,2'), findsOneWidget);
-      expect(find.text('15 mnt'), findsWidgets);
-      expect(find.text('Timur Laut'), findsOneWidget);
+      expect(find.text('Lokasi muthawwif belum tersedia'), findsOneWidget);
 
       // Tap Hubungi
       await tester.tap(find.text('Hubungi'));
@@ -187,30 +190,22 @@ void main() {
       ScaffoldMessenger.of(tester.element(find.byType(MapsTrackMuthawwifView))).removeCurrentSnackBar();
       await tester.pump();
 
-      // Tap Petunjuk Arah
+      // Tap Petunjuk Arah — tanpa koordinat muthawwif, UI harus jujur
+      // menyatakan rute belum tersedia (bukan jarak contoh).
       await tester.tap(find.text('Petunjuk Arah'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.textContaining('Rute navigasi ke Ust. Ahmad Fauzi'), findsOneWidget);
+      expect(find.textContaining('Rute belum tersedia'), findsOneWidget);
     });
 
-    testWidgets('Tapping Muthawwif marker on map opens MapsTrackMuthawwifView', (tester) async {
+    testWidgets('Tidak menampilkan marker Muthawwif palsu tanpa data tracker', (tester) async {
       setupScreen(tester);
 
       await tester.pumpWidget(createWidgetUnderTest(MapsPage(api: fakeApi)));
       await tester.pump(const Duration(milliseconds: 300));
 
-      // Temukan marker Muthawwif pada peta (teks 'Mutawaf')
-      final muthawwifMarker = find.text('Mutawaf');
-      expect(muthawwifMarker, findsOneWidget);
-
-      await tester.tap(muthawwifMarker);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 600));
-
-      // Verifikasi bottom sheet Lacak Mutawwif terbuka
-      expect(find.byType(MapsTrackMuthawwifView), findsOneWidget);
-      expect(find.text('Gerbang King Abdul Aziz (Gate 1)'), findsOneWidget);
+      expect(find.text('Mutawaf'), findsNothing);
+      expect(find.byType(MapsTrackMuthawwifView), findsNothing);
     });
   });
 }

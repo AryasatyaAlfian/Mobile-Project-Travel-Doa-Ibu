@@ -227,7 +227,7 @@ class MuthawwifGroupDetailPage extends StatelessWidget {
                                     ),
                                     child: Center(
                                       child: Text(
-                                        'AF',
+                                        group.muthawwifInitials,
                                         style: GoogleFonts.poppins(
                                           fontSize: 16,
                                           fontWeight: FontWeight.w700,
@@ -244,7 +244,7 @@ class MuthawwifGroupDetailPage extends StatelessWidget {
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          group.muthawwifName,
+                                          group.muthawwifDisplayName,
                                           style: GoogleFonts.poppins(
                                             fontSize: 14,
                                             fontWeight: FontWeight.w700,
@@ -253,7 +253,7 @@ class MuthawwifGroupDetailPage extends StatelessWidget {
                                         ),
                                         const SizedBox(height: 2),
                                         Text(
-                                          'Mutawwif',
+                                          group.hasMuthawwif ? 'Mutawwif' : 'Belum ditugaskan',
                                           style: GoogleFonts.poppins(
                                             fontSize: 12,
                                             color: _muted,
@@ -266,22 +266,26 @@ class MuthawwifGroupDetailPage extends StatelessWidget {
                                   // Tombol Call
                                   IconButton(
                                     icon: const Icon(Icons.phone_rounded, color: Color(0xFFC89745), size: 22),
-                                    onPressed: () {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(content: Text('Menghubungi ${group.muthawwifName}...')),
-                                      );
-                                    },
+                                    onPressed: group.hasMuthawwif
+                                        ? () {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(content: Text('Menghubungi ${group.muthawwifDisplayName}...')),
+                                            );
+                                          }
+                                        : null,
                                     tooltip: 'Telepon',
                                   ),
 
                                   // Tombol WhatsApp
                                   IconButton(
                                     icon: const Icon(Icons.chat_bubble_rounded, color: _greenWa, size: 22),
-                                    onPressed: () {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(content: Text('Membuka chat WhatsApp ${group.muthawwifName}...')),
-                                      );
-                                    },
+                                    onPressed: group.hasMuthawwif
+                                        ? () {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(content: Text('Membuka chat WhatsApp ${group.muthawwifDisplayName}...')),
+                                            );
+                                          }
+                                        : null,
                                     tooltip: 'WhatsApp',
                                   ),
                                 ],

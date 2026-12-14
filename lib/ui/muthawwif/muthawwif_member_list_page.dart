@@ -59,10 +59,6 @@ class _MuthawwifMemberListPageState extends State<MuthawwifMemberListPage> {
       }
     } catch (_) {}
 
-    if (_members.isEmpty) {
-      _members = MuthawwifMemberInfo.defaultMemberList();
-    }
-
     if (mounted) setState(() => _isLoading = false);
   }
 
@@ -70,7 +66,7 @@ class _MuthawwifMemberListPageState extends State<MuthawwifMemberListPage> {
     if (_searchQuery.trim().isEmpty) return _members;
     final q = _searchQuery.toLowerCase();
     return _members
-        .where((m) => m.name.toLowerCase().contains(q) || (m.passportNumber?.toLowerCase().contains(q) ?? false))
+        .where((m) => m.name.toLowerCase().contains(q))
         .toList();
   }
 

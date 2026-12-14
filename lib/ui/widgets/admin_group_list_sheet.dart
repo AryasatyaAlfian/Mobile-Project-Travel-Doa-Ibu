@@ -34,7 +34,7 @@ class AdminGroupListSheet extends StatelessWidget {
           ),
         ],
       ),
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 110),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -236,7 +236,8 @@ class AdminGroupListSheet extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${group.muthawwifName} · ${group.city} · ${group.totalJemaah} jemaah',
+                        '${group.muthawwifDisplayName} · ${group.city} · ${group.totalJemaah} jemaah',
+                        key: Key('group-card-subtitle-${group.id}'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.poppins(

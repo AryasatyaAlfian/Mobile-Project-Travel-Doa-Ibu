@@ -8,11 +8,24 @@ import 'storage/app_storage.dart';
 
 /// Error dari API. [errors] berisi pesan validasi per field (HTTP 422).
 class ApiException implements Exception {
-  ApiException(this.message, {this.statusCode, this.errors = const {}});
+  ApiException(
+    this.message, {
+    this.statusCode,
+    this.errors = const {},
+    this.errorCode,
+    this.retryAfterSeconds,
+  });
 
   final String message;
   final int? statusCode;
   final Map<String, List<String>> errors;
+
+  /// Kode mesin dari backend (`code`/`error`), bila ada. Dipakai untuk
+  /// membedakan penyebab tanpa menebak dari teks pesan.
+  final String? errorCode;
+
+  /// Nilai `Retry-After` (detik) bila server mengirimkannya dan bisa dibaca.
+  final int? retryAfterSeconds;
 
   @override
   String toString() => message;
@@ -28,6 +41,7 @@ class ApiClient {
 
   final http.Client _http;
   final String _baseUrl;
+
 
   String? _token;
 
@@ -52,12 +66,80 @@ class ApiClient {
     return _send(() => _http.post(_uri(path), headers: _headers(), body: jsonEncode(body ?? {})));
   }
 
+  /// POST dengan header tambahan (mis. Idempotency-Key untuk SOS).
+  Future<Map<String, dynamic>> postWithHeaders(
+    String path,
+    Map<String, dynamic> body,
+    Map<String, String> headers,
+  ) {
+    return _send(() => _http.post(
+          _uri(path),
+          headers: {..._headers(), ...headers},
+          body: jsonEncode(body),
+        ));
+  }
+
   Future<Map<String, dynamic>> patch(String path, Map<String, dynamic> body) {
     return _send(() => _http.patch(_uri(path), headers: _headers(), body: jsonEncode(body)));
   }
 
   Future<Map<String, dynamic>> put(String path, [Map<String, dynamic>? body]) {
     return _send(() => _http.put(_uri(path), headers: _headers(), body: jsonEncode(body ?? {})));
+  }
+
+
+  /// Unggah berkas multipart (dokumen). Mengembalikan JSON seperti [_send].
+  Future<Map<String, dynamic>> postMultipart(
+    String path, {
+    required String field,
+    required String filePath,
+    required String filename,
+    Map<String, String> fields = const {},
+  }) async {
+    final request = http.MultipartRequest('POST', _uri(path))
+      ..headers.addAll({
+        'Accept': 'application/json',
+        if (token != null) 'Authorization': 'Bearer $token',
+      })
+      ..fields.addAll(fields)
+      ..files.add(await http.MultipartFile.fromPath(field, filePath, filename: filename));
+
+    final http.Response response;
+    try {
+      final streamed = await request.send().timeout(ApiConfig.timeout);
+      response = await http.Response.fromStream(streamed);
+    } on TimeoutException {
+      throw ApiException('Unggahan melewati batas waktu. Coba lagi.');
+    } catch (_) {
+      throw ApiException('Tidak dapat mengunggah berkas ke server.');
+    }
+
+    final dynamic decoded = response.body.isEmpty ? <String, dynamic>{} : jsonDecode(response.body);
+    final body = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{'data': decoded};
+    if (response.statusCode >= 200 && response.statusCode < 300) return body;
+
+    final errors = <String, List<String>>{};
+    if (body['errors'] is Map) {
+      (body['errors'] as Map).forEach((key, value) => errors['$key'] = (value as List).map((e) => '$e').toList());
+    }
+    throw ApiException(body['message'] as String? ?? 'Gagal mengunggah berkas (${response.statusCode}).', statusCode: response.statusCode, errors: errors);
+  }
+
+  /// Unduh isi berkas (dokumen) dengan token Bearer.
+  Future<List<int>> getBytes(String path) async {
+    final http.Response response;
+    try {
+      response = await _http.get(_uri(path), headers: {
+        'Accept': '*/*',
+        if (token != null) 'Authorization': 'Bearer $token',
+      }).timeout(ApiConfig.timeout);
+    } on TimeoutException {
+      throw ApiException('Unduhan melewati batas waktu.');
+    } catch (_) {
+      throw ApiException('Tidak dapat mengunduh berkas.');
+    }
+    if (response.statusCode >= 200 && response.statusCode < 300) return response.bodyBytes;
+    throw ApiException('Gagal mengunduh berkas (${response.statusCode}).', statusCode: response.statusCode);
   }
 
   Uri _uri(String path, [Map<String, String>? query]) {
@@ -92,10 +174,14 @@ class ApiClient {
         errors['$key'] = (value as List).map((e) => '$e').toList();
       });
     }
+    final rawCode = body['code'] ?? body['error_code'] ?? body['error'];
+    final retryHeader = response.headers['retry-after'];
     throw ApiException(
       body['message'] as String? ?? 'Terjadi kesalahan (${response.statusCode}).',
       statusCode: response.statusCode,
       errors: errors,
+      errorCode: rawCode is String ? rawCode : (rawCode?.toString()),
+      retryAfterSeconds: retryHeader == null ? null : int.tryParse(retryHeader.trim()),
     );
   }
 }

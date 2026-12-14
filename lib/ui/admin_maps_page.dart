@@ -7,6 +7,7 @@ import '../models/admin_tracking_models.dart';
 import '../services/travel_api.dart';
 import 'widgets/admin_group_list_sheet.dart';
 import 'widgets/admin_jemaah_detail_sheet.dart';
+import 'widgets/admin_map_markers.dart';
 import 'widgets/admin_muthawwif_sheet.dart';
 import 'widgets/admin_sos_alert_dialog.dart';
 
@@ -22,10 +23,12 @@ class AdminMapsPage extends StatefulWidget {
     super.key,
     required this.api,
     this.initialAlert,
+    this.initialGroupId,
   });
 
   final TravelApi api;
   final AdminSosAlert? initialAlert;
+  final int? initialGroupId;
 
   @override
   State<AdminMapsPage> createState() => _AdminMapsPageState();
@@ -41,6 +44,9 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
 
   bool _isLoading = true;
   List<AdminDepartureGroupTrack> _allGroups = [];
+
+  /// Jumlah grup yang trackernya gagal dimuat (bukan grup kosong).
+  int _failedGroupCount = 0;
   List<AdminSosAlert> _sosAlerts = [];
   AdminDepartureGroupTrack? _selectedGroup;
   AdminTrackingMember? _selectedMember;
@@ -51,6 +57,12 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
 
   // Titik default Makkah (Masjidil Haram)
   static const LatLng _makkahCenter = LatLng(21.4225, 39.8262);
+
+  static double? _asDouble(Object? value) {
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value.trim());
+    return null;
+  }
 
   @override
   void initState() {
@@ -80,19 +92,31 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
       final sosList = rawSos.map((s) => AdminSosAlert.fromJson(s)).toList();
 
       final List<AdminDepartureGroupTrack> tracks = [];
+      final List<int> failedGroupIds = [];
       for (final g in rawGroups) {
         final id = (g['id'] as num?)?.toInt() ?? 0;
-        final name = (g['name'] as String?) ?? 'AGR-01';
+        final name = ((g['name'] as String?)?.trim().isNotEmpty == true)
+            ? (g['name'] as String).trim()
+            : 'Grup #$id';
         final pkg = g['package'] as Map<String, dynamic>?;
-        final pkgName = (pkg?['name'] as String?) ?? 'Paket Umrah';
+        final pkgName = (pkg?['name'] as String?)?.trim().isNotEmpty == true
+            ? (pkg!['name'] as String).trim()
+            : 'Paket belum tersedia';
         final muth = g['muthawwif'] as Map<String, dynamic>?;
-        final muthName = (muth?['name'] as String?) ?? 'Ust. Ahmad Fauzi';
+        final muthName = (muth?['name'] as String?)?.trim();
         final muthPhone = muth?['phone'] as String?;
         final memberCount = (g['members_count'] as num?)?.toInt() ?? 0;
 
-        // Ambil data tracker anggota untuk grup ini
-        final trackerData = await widget.api.getDepartureGroupTracker(id);
-        final rawMembers = (trackerData['members'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+        // Ambil data tracker anggota untuk grup ini. Kegagalan TIDAK diubah
+        // menjadi grup kosong: grup dilewati dan dicatat sebagai gagal muat.
+        final trackerResult =
+            await widget.api.getDepartureGroupTrackerStrict(id);
+        if (!trackerResult.isOk) {
+          failedGroupIds.add(id);
+          continue;
+        }
+        final rawMembers =
+            (trackerResult.data['members'] as List?)?.cast<Map<String, dynamic>>() ?? [];
 
         // Deteksi kota dari nama paket
         String city = 'Makkah';
@@ -103,23 +127,36 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
           city = 'Istanbul';
         }
 
-        // Koordinat acuan pusat grup
-        double centerLat = _makkahCenter.latitude + (id % 3) * 0.003;
-        double centerLon = _makkahCenter.longitude + (id % 2) * 0.003;
+        // Koordinat acuan pusat grup hanya dari posisi muthawwif di payload.
+        // Tidak ada titik default: grup tanpa lokasi tidak digambar di peta.
+        final muthLocation = muth?['last_location'];
+        final muthLocationMap = muthLocation is Map
+            ? muthLocation.cast<String, dynamic>()
+            : null;
+        final muthLat = _asDouble(muthLocationMap?['latitude']) ??
+            _asDouble(muth?['latitude']);
+        final muthLon = _asDouble(muthLocationMap?['longitude']) ??
+            _asDouble(muth?['longitude']);
 
         final members = rawMembers.map((m) {
           final memId = (m['identity']?['id'] as num?)?.toInt();
           final isSos = sosList.any((s) => s.jemaahId == memId);
           return AdminTrackingMember.fromJson(
             m,
-            muthawwifLat: centerLat,
-            muthawwifLon: centerLon,
+            muthawwifLat: muthLat,
+            muthawwifLon: muthLon,
             isSos: isSos,
           );
         }).toList();
 
-        final safe = members.where((m) => !m.isOutOfRadius && !m.hasActiveSos).length;
-        final outOfRad = members.where((m) => m.isOutOfRadius).length;
+        final now = DateTime.now();
+        final safe = members.where((m) => m.isSafeNowAt(now)).length;
+        final outOfRad = members
+            .where((m) => m.radiusStatus == RadiusStatus.outOfRadius)
+            .length;
+        final unknownRadius = members
+            .where((m) => m.radiusStatus == RadiusStatus.unknown)
+            .length;
         final sosInGroup = sosList.where((s) => s.groupName == name || s.groupName == pkgName).length;
 
         tracks.add(AdminDepartureGroupTrack(
@@ -130,19 +167,28 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
           muthawwifId: (muth?['id'] as num?)?.toInt() ?? 0,
           muthawwifName: muthName,
           muthawwifPhone: muthPhone,
-          muthawwifLat: centerLat,
-          muthawwifLon: centerLon,
+          muthawwifLat: muthLat,
+          muthawwifLon: muthLon,
           totalJemaah: members.isNotEmpty ? members.length : memberCount,
           safeCount: safe,
           outOfRadiusCount: outOfRad,
           sosCount: sosInGroup,
+          unknownRadiusCount: unknownRadius,
           members: members,
         ));
       }
 
       setState(() {
         _allGroups = tracks;
+        _failedGroupCount = failedGroupIds.length;
         _sosAlerts = sosList;
+        if (widget.initialGroupId != null) {
+          final matches = tracks.where((g) => g.id == widget.initialGroupId).toList();
+          if (matches.isNotEmpty) {
+            _selectedGroup = matches.first;
+            _mode = AdminMapsMode.muthawwif;
+          }
+        }
         _isLoading = false;
       });
     } catch (_) {
@@ -159,7 +205,7 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
         final query = _searchQuery.toLowerCase();
         final matchGroup = g.code.toLowerCase().contains(query) ||
             g.packageName.toLowerCase().contains(query) ||
-            g.muthawwifName.toLowerCase().contains(query);
+            (g.muthawwifName ?? '').toLowerCase().contains(query);
         final matchMember = g.members.any((m) => m.name.toLowerCase().contains(query));
         return matchGroup || matchMember;
       }
@@ -198,6 +244,7 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
       barrierDismissible: true,
       builder: (ctx) => AdminSosAlertDialog(
         alert: alert,
+        api: widget.api,
         onViewLocation: () {
           Navigator.of(ctx).pop();
           _focusOnSosAlert(alert);
@@ -206,7 +253,10 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
           _contactPerson(alert.jemaahName, alert.phone ?? 'Nomor tidak tersedia');
         },
         onCallMuthawwif: () {
-          _contactPerson(alert.muthawwifName, alert.muthawwifPhone ?? 'Nomor muthawwif');
+          _contactPerson(
+            alert.muthawwifName ?? 'Belum ada muthawwif',
+            alert.muthawwifPhone ?? 'Nomor tidak tersedia',
+          );
         },
       ),
     );
@@ -235,8 +285,8 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
               id: alert.jemaahId,
               name: alert.jemaahName,
               phone: alert.phone,
-              latitude: alert.latitude ?? targetGroup.centerLatitude + 0.002,
-              longitude: alert.longitude ?? targetGroup.centerLongitude + 0.002,
+              latitude: alert.latitude ?? targetGroup.centerLatitude,
+              longitude: alert.longitude ?? targetGroup.centerLongitude,
               locationText: alert.locationText,
               hasActiveSos: true,
               distanceToMuthawwifMeters: alert.distanceToMuthawwifMeters,
@@ -262,10 +312,21 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
       _selectedGroup = group;
       _mode = AdminMapsMode.muthawwif;
     });
-    _mapController.move(
-      LatLng(group.centerLatitude, group.centerLongitude),
-      16.0,
-    );
+    final lat = group.centerLatitude;
+    final lon = group.centerLongitude;
+    if (lat != null && lon != null) {
+      _mapController.move(LatLng(lat, lon), 16.0);
+      return;
+    }
+    for (final member in group.members) {
+      if (member.latitude != null && member.longitude != null) {
+        _mapController.move(
+          LatLng(member.latitude!, member.longitude!),
+          16.0,
+        );
+        return;
+      }
+    }
   }
 
   void _selectMember(AdminTrackingMember member) {
@@ -295,6 +356,9 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
   Widget build(BuildContext context) {
     final overview = _currentOverview;
     final activeSos = _sosAlerts.isNotEmpty ? _sosAlerts.first : null;
+    final selectedCenterLat = _selectedGroup?.centerLatitude;
+    final selectedCenterLon = _selectedGroup?.centerLongitude;
+    final hasSelectedCenter = selectedCenterLat != null && selectedCenterLon != null;
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -317,13 +381,14 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
               if (_mode == AdminMapsMode.jemaah &&
                   _selectedMember?.latitude != null &&
                   _selectedMember?.longitude != null &&
-                  _selectedGroup != null)
+                  _selectedGroup != null &&
+                  hasSelectedCenter)
                 PolylineLayer(
                   polylines: [
                     Polyline(
                       points: [
                         LatLng(_selectedMember!.latitude!, _selectedMember!.longitude!),
-                        LatLng(_selectedGroup!.centerLatitude, _selectedGroup!.centerLongitude),
+                        LatLng(selectedCenterLat, selectedCenterLon),
                       ],
                       strokeWidth: 3.5,
                       color: const Color(0xFF2979FF),
@@ -332,11 +397,13 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
                 ),
 
               // Radius Aman 2km Sekitar Muthawwif
-              if (_selectedGroup != null && _mode != AdminMapsMode.overview)
+              if (_selectedGroup != null &&
+                  _mode != AdminMapsMode.overview &&
+                  hasSelectedCenter)
                 CircleLayer(
                   circles: [
                     CircleMarker(
-                      point: LatLng(_selectedGroup!.centerLatitude, _selectedGroup!.centerLongitude),
+                      point: LatLng(selectedCenterLat, selectedCenterLon),
                       radius: 120,
                       useRadiusInMeter: true,
                       color: const Color(0xFF4CAF50).withValues(alpha: 0.1),
@@ -346,9 +413,17 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
                   ],
                 ),
 
-              // Marker Layers
+              // Marker Layers.
+              // Dekorasi (muthawwif, tanpa tap) lebih dulu; marker interaktif
+              // di layer TERAKHIR agar menang hit-test (Stack menguji child
+              // terakhir lebih dulu).
               MarkerLayer(
-                markers: _buildMapMarkers(),
+                key: const Key('admin-marker-layer-decoration'),
+                markers: _buildDecorationMarkers(),
+              ),
+              MarkerLayer(
+                key: const Key('admin-marker-layer-interactive'),
+                markers: _buildInteractiveMarkers(),
               ),
             ],
           ),
@@ -421,237 +496,46 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
     );
   }
 
-  List<Marker> _buildMapMarkers() {
+  /// Marker yang bisa di-tap: cluster grup (overview) atau anggota
+  /// (detail). Diletakkan di MarkerLayer paling atas agar tidak tertutup
+  /// layer dekoratif/peta — pola yang sama dengan perbaikan D-5a.
+  List<Marker> _buildInteractiveMarkers() {
     final List<Marker> markers = [];
 
     if (_mode == AdminMapsMode.overview) {
-      // Cluster Bubbles (Gambar 1)
       for (final g in _filteredGroups) {
-        Color bubbleColor = const Color(0xFF7E57C2); // default ungu
-        bool showExclamation = false;
-        String badgeText = '';
-
-        if (g.sosCount > 0) {
-          bubbleColor = _sosRed;
-          showExclamation = true;
-        } else if (g.outOfRadiusCount > 0) {
-          bubbleColor = const Color(0xFFE5B869);
-          badgeText = '${g.outOfRadiusCount}';
-        }
+        final lat = g.centerLatitude;
+        final lon = g.centerLongitude;
+        if (lat == null || lon == null) continue;
 
         markers.add(
           Marker(
-            point: LatLng(g.centerLatitude, g.centerLongitude),
-            width: 70,
-            height: 75,
-            child: GestureDetector(
+            point: LatLng(lat, lon),
+            width: 96,
+            height: 82,
+            child: AdminGroupClusterMarker(
+              group: g,
               onTap: () => _selectGroup(g),
-              child: Column(
-                children: [
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: bubbleColor,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2),
-                          boxShadow: [
-                            BoxShadow(
-                              color: bubbleColor.withValues(alpha: 0.35),
-                              blurRadius: 10,
-                              spreadRadius: 2,
-                            ),
-                          ],
-                        ),
-                        child: Center(
-                          child: Text(
-                            '${g.totalJemaah}',
-                            style: GoogleFonts.poppins(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (showExclamation)
-                        Positioned(
-                          top: -3,
-                          right: -3,
-                          child: Container(
-                            width: 16,
-                            height: 16,
-                            decoration: const BoxDecoration(
-                              color: _sosRed,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Center(
-                              child: Text(
-                                '!',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ),
-                        )
-                      else if (badgeText.isNotEmpty)
-                        Positioned(
-                          top: -3,
-                          right: -3,
-                          child: Container(
-                            width: 16,
-                            height: 16,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFE65100),
-                              shape: BoxShape.circle,
-                            ),
-                            child: Center(
-                              child: Text(
-                                badgeText,
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(8),
-                      boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4)],
-                    ),
-                    child: Text(
-                      g.code,
-                      style: GoogleFonts.poppins(fontSize: 9.5, fontWeight: FontWeight.w700, color: _ink),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ),
         );
       }
     } else {
-      // Muthawwif & Jemaah Marker (Gambar 3 & 4)
       final group = _selectedGroup;
       if (group != null) {
-        // Marker Muthawwif
-        markers.add(
-          Marker(
-            point: LatLng(group.centerLatitude, group.centerLongitude),
-            width: 90,
-            height: 70,
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF4CAF50),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.shield_rounded, size: 10, color: Colors.white),
-                      const SizedBox(width: 3),
-                      Text(
-                        group.muthawwifName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.poppins(fontSize: 9, fontWeight: FontWeight.w700, color: Colors.white),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE8F5E9),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFF4CAF50), width: 2),
-                  ),
-                  child: Center(
-                    child: Text(
-                      group.muthawwifInitials,
-                      style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w800, color: const Color(0xFF2E7D32)),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-
-        // Marker Tiap Jemaah
+        // Marker tiap jemaah. Ukuran 56×56 memberi area tap lebih besar dari
+        // lingkaran 28 px; child memakai SizedBox.expand + opaque.
         for (final m in group.members) {
           if (m.latitude == null || m.longitude == null) continue;
-
-          Color badgeColor = Colors.grey.shade400;
-          if (m.hasActiveSos) {
-            badgeColor = _sosRed;
-          } else if (m.isOutOfRadius) {
-            badgeColor = const Color(0xFFE65100);
-          }
-
-          final bool isSelected = _selectedMember?.id == m.id;
-
           markers.add(
             Marker(
               point: LatLng(m.latitude!, m.longitude!),
-              width: 50,
-              height: 50,
-              child: GestureDetector(
+              width: 56,
+              height: 56,
+              child: AdminMemberMarker(
+                member: m,
+                selected: _selectedMember?.id == m.id,
                 onTap: () => _selectMember(m),
-                child: Column(
-                  children: [
-                    Container(
-                      width: isSelected ? 34 : 28,
-                      height: isSelected ? 34 : 28,
-                      decoration: BoxDecoration(
-                        color: badgeColor,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: isSelected ? 2.5 : 1.5),
-                        boxShadow: isSelected
-                            ? [BoxShadow(color: badgeColor.withValues(alpha: 0.5), blurRadius: 10, spreadRadius: 2)]
-                            : null,
-                      ),
-                      child: Center(
-                        child: Text(
-                          m.initials,
-                          style: TextStyle(
-                            fontSize: isSelected ? 11 : 9.5,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (m.hasActiveSos)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: _sosRed,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: const Text('SOS', style: TextStyle(fontSize: 8, fontWeight: FontWeight.w800, color: Colors.white)),
-                      ),
-                  ],
-                ),
               ),
             ),
           );
@@ -660,6 +544,30 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
     }
 
     return markers;
+  }
+
+  /// Marker dekoratif (muthawwif) — tidak menangani tap dan berada di bawah
+  /// layer marker interaktif.
+  ///
+  /// Hanya digambar bila payload benar-benar memuat posisi muthawwif. Jangan
+  /// memakai centerLatitude di sini: saat muthawwif tidak punya GPS, nilai itu
+  /// adalah rata-rata posisi anggota dan akan menyesatkan (seolah muthawwif
+  /// berada di titik jemaah).
+  List<Marker> _buildDecorationMarkers() {
+    if (_mode == AdminMapsMode.overview) return const [];
+    final group = _selectedGroup;
+    if (group == null || !group.hasMuthawwif) return const [];
+    final lat = group.muthawwifLat;
+    final lon = group.muthawwifLon;
+    if (lat == null || lon == null) return const [];
+    return [
+      Marker(
+        point: LatLng(lat, lon),
+        width: 120,
+        height: 74,
+        child: AdminMuthawwifMarker(group: group),
+      ),
+    ];
   }
 
   Widget _buildFloatingSearchBar() {
@@ -696,7 +604,7 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
   Widget _buildCityFilterChips() {
     final cities = ['Semua', 'Makkah', 'Madinah', 'Istanbul'];
 
-    return SingleChildScrollView(
+    final chips = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: cities.map((city) {
@@ -731,6 +639,27 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
           );
         }).toList(),
       ),
+    );
+    if (_failedGroupCount == 0) return chips;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        chips,
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            const Icon(Icons.warning_amber_rounded, size: 15, color: Color(0xFFB23A2E)),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '$_failedGroupCount grup gagal dimuat — datanya tidak ditampilkan. '
+                'Tarik untuk memuat ulang.',
+                style: GoogleFonts.poppins(fontSize: 11.5, color: const Color(0xFFB23A2E)),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -872,11 +801,10 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
         _buildCircleControlButton(
           icon: Icons.near_me_outlined,
           onTap: () {
-            if (_selectedGroup != null) {
-              _mapController.move(
-                LatLng(_selectedGroup!.centerLatitude, _selectedGroup!.centerLongitude),
-                16.0,
-              );
+            final centerLat = _selectedGroup?.centerLatitude;
+            final centerLon = _selectedGroup?.centerLongitude;
+            if (centerLat != null && centerLon != null) {
+              _mapController.move(LatLng(centerLat, centerLon), 16.0);
             } else {
               _mapController.move(_makkahCenter, 15.2);
             }
@@ -915,6 +843,18 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
   }
 
   Widget _buildRadiusSafetyPill(AdminTrackingMember member) {
+    if (!member.hasLocation) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFCBD5E1)),
+        ),
+        child: const Text('Status lokasi belum tersedia',
+            style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+      );
+    }
     final bool isSafe = !member.isOutOfRadius;
     final color = isSafe ? const Color(0xFF4CAF50) : const Color(0xFFE65100);
     final text = isSafe
@@ -962,8 +902,8 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
           onSelectMember: _selectMember,
           onCallMuthawwif: () {
             _contactPerson(
-              _selectedGroup!.muthawwifName,
-              _selectedGroup!.muthawwifPhone ?? 'Nomor muthawwif',
+              _selectedGroup!.muthawwifDisplayName,
+              _selectedGroup!.muthawwifPhone ?? 'Nomor tidak tersedia',
             );
           },
         );
@@ -983,8 +923,8 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
           },
           onCallMuthawwif: () {
             _contactPerson(
-              _selectedGroup!.muthawwifName,
-              _selectedGroup!.muthawwifPhone ?? 'Nomor muthawwif',
+              _selectedGroup!.muthawwifDisplayName,
+              _selectedGroup!.muthawwifPhone ?? 'Nomor tidak tersedia',
             );
           },
         );

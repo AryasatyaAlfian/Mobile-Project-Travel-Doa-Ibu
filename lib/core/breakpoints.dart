@@ -16,11 +16,10 @@ class Breakpoints {
   /// Batas tablet landscape / desktop.
   static const double expandedMin = 900;
 
-  static DeviceClass classify(double width) {
-    if (width >= expandedMin) return DeviceClass.expanded;
-    if (width >= mediumMin) return DeviceClass.medium;
-    return DeviceClass.compact;
-  }
+  /// Aplikasi ini phone-only: layout tablet/desktop tidak dipakai lagi.
+  /// Semua perangkat dipaksa memakai layout HP (compact) walau lebar layar
+  /// lebih besar; konten tetap dibatasi contentMaxWidth(compact).
+  static DeviceClass classify(double width) => DeviceClass.compact;
 
   static DeviceClass of(BuildContext context) {
     final scope = context.dependOnInheritedWidgetOfExactType<DeviceScope>();

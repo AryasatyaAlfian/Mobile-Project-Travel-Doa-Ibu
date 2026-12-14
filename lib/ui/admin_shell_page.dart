@@ -70,6 +70,7 @@ class _AdminShellPageState extends State<AdminShellPage> {
       barrierDismissible: true,
       builder: (ctx) => AdminSosAlertDialog(
         alert: alert,
+        api: widget.api,
         onViewLocation: () {
           Navigator.of(ctx).pop();
           setState(() {

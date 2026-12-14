@@ -1,23 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/contact_privacy.dart';
 import '../../models/muthawwif_models.dart';
 import '../../services/travel_api.dart';
 
 /// Halaman Detail Anggota Rombongan (Gambar 1, Screen 4).
-/// Menampilkan profil jemaah, nomor paspor, tanggal lahir, kontak telepon,
-/// serta alokasi nomor kamar di hotel Makkah dan Madinah.
+/// Menampilkan profil jemaah dan alokasi nomor kamar; kontak telepon hanya
+/// untuk admin.
+///
+/// Nomor paspor, tanggal lahir, dan nomor telepon tidak ditampilkan untuk
+/// muthawwif/jemaah: hanya role admin yang berwenang atas PII anggota.
 class MuthawwifMemberDetailPage extends StatelessWidget {
   const MuthawwifMemberDetailPage({
     super.key,
     required this.api,
     required this.member,
     required this.group,
+    this.viewerRole = MemberViewerRole.muthawwif,
   });
 
   final TravelApi api;
   final MuthawwifMemberInfo member;
   final MuthawwifGroupInfo group;
+
+  /// Peran yang sedang melihat halaman ini. Default muthawwif karena halaman
+  /// ini berada di alur bimbingan; admin harus memintanya secara eksplisit.
+  final MemberViewerRole viewerRole;
 
   static const Color _bg = Color(0xFFFFF8EC);
   static const Color _gold = Color(0xFFECC485);
@@ -29,6 +38,13 @@ class MuthawwifMemberDetailPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final topPadding = MediaQuery.of(context).padding.top;
     final headerHeight = topPadding + 115.0;
+    // Nomor telepon hanya untuk admin; role lain tidak pernah menerima nilainya
+    // walau backend masih mengirim field `phone`.
+    final phone = memberPhoneForViewer(
+      member.phone,
+      role: viewerRole,
+      source: 'detail-anggota',
+    );
 
     return Scaffold(
       backgroundColor: _bg,
@@ -208,35 +224,27 @@ class MuthawwifMemberDetailPage extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              // 1. Nomor Paspor
-                              _buildDetailItem(
-                                icon: Icons.badge_outlined,
-                                label: 'Nomor Paspor',
-                                value: member.passportNumber ?? 'A1234567',
-                              ),
-                              const Divider(height: 24, thickness: 0.6, color: Color(0xFFF1E7D5)),
+                              // Nomor paspor, tanggal lahir, dan nomor telepon
+                              // tidak ditampilkan untuk muthawwif/jemaah.
+                              // 1. Nomor Telepon (admin saja)
+                              if (phone != null) ...[
+                                _buildDetailItem(
+                                  icon: Icons.phone_outlined,
+                                  label: 'Nomor Telepon',
+                                  value: phone,
+                                ),
+                                const Divider(
+                                  height: 24,
+                                  thickness: 0.6,
+                                  color: Color(0xFFF1E7D5),
+                                ),
+                              ],
 
-                              // 2. Tanggal Lahir
-                              _buildDetailItem(
-                                icon: Icons.calendar_today_outlined,
-                                label: 'Tanggal Lahir',
-                                value: member.birthDate ?? '12 Januari 2004',
-                              ),
-                              const Divider(height: 24, thickness: 0.6, color: Color(0xFFF1E7D5)),
-
-                              // 3. Nomor Telepon
-                              _buildDetailItem(
-                                icon: Icons.phone_outlined,
-                                label: 'Nomor Telepon',
-                                value: member.phone ?? '+62 812 3456 7890',
-                              ),
-                              const Divider(height: 24, thickness: 0.6, color: Color(0xFFF1E7D5)),
-
-                              // 4. Kamar
+                              // 2. Kamar
                               _buildDetailItem(
                                 icon: Icons.hotel_outlined,
                                 label: 'Kamar',
-                                value: 'Makkah: ${member.roomMakkah ?? "101 (Double)"}\nMadinah: ${member.roomMadinah ?? "205 (Double)"}',
+                                value: 'Makkah: ${member.roomMakkah ?? "Belum tersedia"}\nMadinah: ${member.roomMadinah ?? "Belum tersedia"}',
                               ),
                             ],
                           ),

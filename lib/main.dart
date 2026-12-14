@@ -6,6 +6,7 @@ import 'core/api_config.dart';
 import 'core/app_colors.dart';
 import 'core/app_theme.dart';
 import 'core/breakpoints.dart';
+import 'core/storage/app_storage.dart';
 import 'models/models.dart';
 import 'services/travel_api.dart';
 import 'ui/admin_shell_page.dart';
@@ -16,10 +17,19 @@ import 'ui/muthawwif_shell_page.dart';
 import 'ui/package_detail_page.dart';
 import 'ui/profile_page.dart';
 import 'ui/ticket_page.dart';
+import 'ui/widgets/floating_nav_metrics.dart';
 import 'ui/widgets/responsive_shell.dart';
 import 'ui/widgets/skeleton_view.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // Muat token & profil yang tersimpan sebelum widget pertama dibangun, agar
+  // sesi langsung dipulihkan setelah proses aplikasi dibunuh OS.
+  try {
+    await AppStorage.instance.init();
+  } catch (_) {
+    // Penyimpanan lokal gagal dimuat: aplikasi tetap bisa dibuka dan login.
+  }
   runApp(const MyApp());
 }
 
@@ -221,6 +231,7 @@ class _MainScreenState extends State<MainScreen> {
       currentBody = TicketPage(
         key: const ValueKey('ticket_page'),
         initialTicketId: widget.initialTicketId,
+        api: widget.api,
       );
     } else if (_currentIndex == 2) {
       currentBody = MapsPage(
@@ -262,9 +273,9 @@ class _MainScreenState extends State<MainScreen> {
       // Frame 739 — navbar melayang 250 x 57 terkunci di bawah layar, radius 100
       bottomNavigationBar: wide ? null : SafeArea(
         child: Padding(
-          padding: const EdgeInsets.only(bottom: 17),
+          padding: const EdgeInsets.only(bottom: kFloatingNavMargin),
           child: SizedBox(
-            height: 57,
+            height: kFloatingNavHeight,
             child: Center(
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(100),
@@ -272,7 +283,7 @@ class _MainScreenState extends State<MainScreen> {
                   filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
                   child: Container(
                     width: 250,
-                    height: 57,
+                    height: kFloatingNavHeight,
                     color: const Color.fromRGBO(13, 10, 10, 0.15),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
@@ -413,7 +424,13 @@ class _PackageListPageState extends State<PackageListPage> {
   late Future<Paginated<TravelPackage>> _future;
   String? _selectedCategory;
 
-  final List<String> _categories = const [
+  /// Label chip -> slug kategori backend. Backend menyimpan slug
+  /// ("paket-umrah", "wisata-domestik"), bukan label chip ("Umrah",
+  /// "Domestik"), sehingga mengirim label apa adanya selalu menghasilkan
+  /// daftar kosong.
+  List<PackageCategory>? _categories;
+
+  final List<String> _categoryChips = const [
     'Semua',
     'Umrah',
     'Wisata Halal',
@@ -428,18 +445,44 @@ class _PackageListPageState extends State<PackageListPage> {
   }
 
   void _fetchPackages() {
+    _future = _loadPackages();
+  }
+
+  Future<Paginated<TravelPackage>> _loadPackages() async {
     final query = _searchController.text.trim();
-    _future = widget.api.packages(
+    return widget.api.packages(
       search: query.isEmpty ? null : query,
-      category: (_selectedCategory == null || _selectedCategory == 'Semua')
-          ? null
-          : _selectedCategory!.toLowerCase(),
+      category: await _categorySlug(),
+      perPage: 50,
     );
+  }
+
+  /// Cocokkan label chip dengan nama kategori backend, lalu pakai slug-nya.
+  Future<String?> _categorySlug() async {
+    final label = _selectedCategory;
+    if (label == null || label == 'Semua') return null;
+
+    var categories = _categories;
+    if (categories == null) {
+      try {
+        categories = await widget.api.categories();
+        _categories = categories;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final needle = label.toLowerCase();
+    for (final category in categories) {
+      final name = category.name.toLowerCase();
+      if (name.contains(needle) || needle.contains(name)) return category.slug;
+    }
+    return null;
   }
 
   Future<void> _refresh() async {
     setState(() => _fetchPackages());
-    await _future.catchError((_) => Paginated<TravelPackage>(items: [], currentPage: 1, lastPage: 1, total: 0));
+    await _future.catchError((_) => Paginated<TravelPackage>(items: const [], currentPage: 1, lastPage: 1, total: 0));
   }
 
   void _onSearch(String value) {
@@ -520,7 +563,7 @@ class _PackageListPageState extends State<PackageListPage> {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
-              children: _categories.map((cat) {
+              children: _categoryChips.map((cat) {
                 final isSelected = (_selectedCategory == null && cat == 'Semua') || (_selectedCategory == cat);
                 return Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
