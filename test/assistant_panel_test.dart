@@ -30,7 +30,8 @@ void main() {
       ),
     ));
     expect(find.textContaining('Aminah'), findsWidgets);
-    expect(find.byType(ActionChip), findsNWidgets(5)); // lima saran frame 669:1069
+    expect(find.text('Dokumen apa saja yang diperlukan?'), findsOneWidget);
+    expect(find.text('Apakah ada manasik umrah sebelum keberangkatan?'), findsOneWidget);
     expect(find.text('Dokumen apa saja yang diperlukan?'), findsOneWidget);
   });
 

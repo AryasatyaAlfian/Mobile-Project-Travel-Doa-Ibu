@@ -113,16 +113,19 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
       value: SystemUiOverlayStyle.dark,
       child: Scaffold(
         backgroundColor: _bg,
-        floatingActionButton: FloatingActionButton.extended(
-          heroTag: 'assistant-launcher',
+        floatingActionButton: Padding(
+          padding: const EdgeInsets.only(bottom: 96),
+          child: FloatingActionButton.extended(
+            heroTag: 'assistant-launcher',
           onPressed: () => showAssistantPanel(
             context,
             api: widget.api,
             userName: TravelApi.currentUser?.name,
             onViewPackages: widget.onExplorePackages,
           ),
-          icon: const Icon(Icons.support_agent, size: 20),
-          label: const Text('Tanya Asisten'),
+            icon: const Icon(Icons.support_agent, size: 20),
+            label: const Text('Tanya Asisten'),
+          ),
         ),
         body: FutureBuilder<List<TravelPackage>>(
           future: _packagesFuture,

@@ -126,7 +126,7 @@ class _LoginPageState extends State<LoginPage> {
     } on ApiException catch (e) {
       if (!mounted) return;
       _showError(e.message);
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
       _showError('Gagal terhubung ke server. Periksa koneksi internet Anda.');
     } finally {

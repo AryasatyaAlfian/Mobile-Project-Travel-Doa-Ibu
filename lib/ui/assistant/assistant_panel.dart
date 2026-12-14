@@ -26,16 +26,15 @@ Future<void> showAssistantPanel(
   String? userName,
   VoidCallback? onViewPackages,
 }) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+  // Figma 669:1069 = layar penuh, bukan bottom sheet.
+  return Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => AssistantPanel(
+        api: api,
+        userName: userName,
+        onViewPackages: onViewPackages,
+      ),
     ),
-    builder: (_) =>
-        AssistantPanel(api: api, userName: userName, onViewPackages: onViewPackages),
   );
 }
 
@@ -203,13 +202,12 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final insets = MediaQuery.of(context).viewInsets.bottom;
     final canEscalate = _controller.reply?.canEscalate == true ||
         _controller.state == AssistantChatState.unavailable;
-    return Padding(
-      padding: EdgeInsets.only(bottom: insets),
-      child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.86,
+    return Scaffold(
+      backgroundColor: Colors.white,
+      resizeToAvoidBottomInset: true,
+      body: SafeArea(
         child: Column(
           children: [
             _header(),
@@ -290,12 +288,21 @@ class _AssistantPanelState extends State<AssistantPanel> {
         ),
         if (kAssistantSuggestions.isNotEmpty) ...[
           const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (final s in kAssistantSuggestions)
-                ActionChip(label: Text(s), onPressed: () => _send(s)),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: OutlinedButton(
+                    onPressed: () => _send(s),
+                    style: OutlinedButton.styleFrom(
+                      alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    ),
+                    child: Text(s, softWrap: true),
+                  ),
+                ),
             ],
           ),
         ],
