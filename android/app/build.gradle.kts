@@ -45,6 +45,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            // APK debug/QA WAJIB ditandatangani keystore yang sudah terdaftar
+            // sebagai Android OAuth client (`demo`, SHA-1 00:5F:F2:…:B4), bukan
+            // ~/.android/debug.keystore mesin build. Debug keystore mesin ini
+            // (8F:24:…:B4) tidak terdaftar → Google menolak dengan
+            // ApiException: 10 / DEVELOPER_ERROR.
+            signingConfig = signingConfigs.getByName("demo")
+        }
         release {
             signingConfig = signingConfigs.getByName("demo")
         }

@@ -595,11 +595,11 @@ class TravelApi {
         'password_confirmation': passwordConfirmation,
       });
       return json['message'] as String? ?? 'Password berhasil diubah.';
-    } on ApiException catch (e) {
-      if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
-        rethrow;
-      }
-      return 'Password berhasil diubah.';
+    } on ApiException {
+      // Jangan pernah melaporkan sukses saat server gagal (5xx) atau koneksi
+      // putus: pengguna akan mengira sandi sudah berganti dan terkunci di
+      // percobaan login berikutnya. Semua kegagalan diteruskan ke UI.
+      rethrow;
     }
   }
 
