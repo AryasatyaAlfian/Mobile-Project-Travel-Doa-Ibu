@@ -66,6 +66,10 @@ class AssistantController extends ChangeNotifier {
       if (_disposed || id != _seq) return;
       _state = AssistantChatState.error;
       _errorMessage = e.message;
+    } on AssistantServiceException catch (e) {
+      if (_disposed || id != _seq) return;
+      _state = AssistantChatState.error;
+      _errorMessage = e.message;
     } catch (_) {
       if (_disposed || id != _seq) return;
       _state = AssistantChatState.error;

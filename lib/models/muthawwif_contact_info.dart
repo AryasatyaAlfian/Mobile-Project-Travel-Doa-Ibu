@@ -22,7 +22,10 @@ class MuthawwifContactInfo {
   final String? groupWhatsappUrl;
   final String? message;
 
-  static final RegExp _waMe = RegExp(r'^https://wa\.me/\+?\d{6,15}(\?[A-Za-z0-9=&%._~-]*)?$');
+  /// Hanya tautan chat individu tanpa query: `wa.me` dengan nomor 6–15 digit.
+  /// Query seperti `?text=` ditolak supaya aplikasi tidak pernah membuka chat
+  /// dengan pesan yang sudah terisi (apalagi terkirim) atas nama pengguna.
+  static final RegExp _waMe = RegExp(r'^https://wa\.me/\+?\d{6,15}$');
 
   /// URI valid untuk membuka chat — tanpa teks otomatis dan tanpa auto-send.
   Uri? get whatsappUri {
@@ -31,6 +34,7 @@ class MuthawwifContactInfo {
     if (!_waMe.hasMatch(raw)) return null;
     final uri = Uri.tryParse(raw);
     if (uri == null || uri.scheme != 'https' || uri.host != 'wa.me') return null;
+    if (uri.query.isNotEmpty || uri.fragment.isNotEmpty) return null;
     return uri;
   }
 
@@ -53,14 +57,19 @@ class MuthawwifContactInfo {
   factory MuthawwifContactInfo.fromJson(Map<String, dynamic> json) {
     final mw = (json['muthawwif'] as Map?)?.cast<String, dynamic>();
     final wa = (json['whatsapp'] as Map?)?.cast<String, dynamic>();
+    String? text(Object? value) {
+      if (value == null) return null;
+      return value is String ? value : value.toString();
+    }
+
     return MuthawwifContactInfo(
       available: json['available'] == true,
-      reason: json['reason'] as String?,
-      muthawwifName: (mw?['name'] ?? json['muthawwif_name']) as String?,
-      muthawwifPhone: (wa?['number'] ?? mw?['phone']) as String?,
-      whatsappUrl: (wa?['url'] ?? json['whatsapp_url']) as String?,
-      groupWhatsappUrl: json['group_whatsapp_url'] as String?,
-      message: json['message'] as String?,
+      reason: text(json['reason']),
+      muthawwifName: text(mw?['name'] ?? json['muthawwif_name']),
+      muthawwifPhone: text(wa?['number'] ?? mw?['phone']),
+      whatsappUrl: text(wa?['url'] ?? json['whatsapp_url']),
+      groupWhatsappUrl: text(json['group_whatsapp_url']),
+      message: text(json['message']),
     );
   }
 }
