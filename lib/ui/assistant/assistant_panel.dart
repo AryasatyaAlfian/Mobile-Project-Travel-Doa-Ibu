@@ -244,9 +244,9 @@ class _AssistantPanelState extends State<AssistantPanel>
         : 'WhatsApp tidak bisa dibuka di perangkat ini.');
   }
 
-  bool get _canEscalate =>
-      _controller.reply?.canEscalate == true ||
-      _controller.state == AssistantChatState.unavailable;
+  // Hanya status yang dikenali + escalation dari backend. Jangan fallback ke
+  // state UI: itu memunculkan WhatsApp untuk payload cacat/HTTP error.
+  bool get _canEscalate => _controller.reply?.canEscalate == true;
 
   List<String> get _followUps {
     if (_messages.isEmpty) return const [];
