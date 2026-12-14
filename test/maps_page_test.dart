@@ -4,6 +4,9 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:mobile_project_doa_ibu/core/api_client.dart';
+import 'package:mobile_project_doa_ibu/core/storage/app_storage.dart';
+import 'package:mobile_project_doa_ibu/models/models.dart';
+import 'package:mobile_project_doa_ibu/services/sos_intent.dart';
 import 'package:mobile_project_doa_ibu/services/travel_api.dart';
 import 'package:mobile_project_doa_ibu/ui/maps_my_location_sheet.dart';
 import 'package:mobile_project_doa_ibu/ui/maps_page.dart';
@@ -16,6 +19,8 @@ void main() {
   late TravelApi fakeApi;
 
   setUp(() {
+    TravelApi.currentUser = null;
+    AppStorage.instance.clear();
     fakeApi = TravelApi(
       ApiClient(
         baseUrl: 'http://test.local/api',
@@ -28,6 +33,13 @@ void main() {
           }
           if (request.url.path.contains('/me/sos')) {
             return http.Response('{"status":"success","data":{"sos_id":99}}', 200);
+          }
+          if (request.url.path.endsWith('/sos')) {
+            return http.Response(
+              '{"data":{"id":99,"status":"received"},"replayed":false}',
+              201,
+              headers: {'content-type': 'application/json'},
+            );
           }
           if (request.url.path.contains('/me/tracker')) {
             return http.Response(
@@ -137,6 +149,42 @@ void main() {
       expect(find.textContaining('Panggilan Darurat Dibatalkan'), findsOneWidget);
     });
 
+    testWidgets('SOS gagal terkirim: banner jujur BELUM TERKIRIM dan bisa dicoba lagi',
+        (tester) async {
+      setupScreen(tester);
+      final offlineApi = TravelApi(
+        ApiClient(
+          baseUrl: 'http://test.local/api',
+          httpClient: MockClient((request) async {
+            if (request.url.path.contains('/me/location')) {
+              return http.Response('{"data":{"id":1}}', 200);
+            }
+            if (request.url.path.contains('/me/tracker')) {
+              return http.Response(
+                '{"data":{"identity":{"name":"Zara"},"group":{"code":"A"},"last_location":{"latitude":21.4,"longitude":39.8}}}',
+                200,
+              );
+            }
+            if (request.url.path.endsWith('/sos')) {
+              return http.Response('{"message":"offline"}', 503);
+            }
+            return http.Response('{}', 404);
+          }),
+        ),
+      );
+
+      await tester.pumpWidget(createWidgetUnderTest(MapsPage(api: offlineApi)));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('SOS'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+
+      expect(find.text('BELUM TERKIRIM'), findsOneWidget);
+      expect(find.text('SOS tersimpan di perangkat'), findsOneWidget);
+      expect(find.textContaining('Ketuk SOS lagi'), findsWidgets);
+      expect(find.text('SOS TERKIRIM'), findsNothing);
+    });
+
     testWidgets('Tapping Right Island Button opens MapsMyLocationSheet with toggle', (tester) async {
       setupScreen(tester);
 
@@ -206,6 +254,124 @@ void main() {
 
       expect(find.text('Mutawaf'), findsNothing);
       expect(find.byType(MapsTrackMuthawwifView), findsNothing);
+    });
+
+    testWidgets('intent SOS dari restart TIDAK dikirim otomatis; minta konfirmasi',
+        (tester) async {
+      setupScreen(tester);
+      final posts = <String>[];
+      final api = TravelApi(
+        ApiClient(
+          baseUrl: 'http://test.local/api',
+          httpClient: MockClient((request) async {
+            if (request.url.path.contains('/me/location')) {
+              return http.Response('{"data":{"id":1}}', 200);
+            }
+            if (request.url.path.contains('/me/tracker')) {
+              return http.Response(
+                '{"data":{"identity":{"name":"Zara"},"group":{"code":"A"},"last_location":{"latitude":21.4,"longitude":39.8}}}',
+                200,
+              );
+            }
+            if (request.url.path.endsWith('/sos')) {
+              posts.add(request.headers['Idempotency-Key'] ?? '');
+              return http.Response(
+                '{"data":{"id":5,"status":"received"},"replayed":false}',
+                201,
+              );
+            }
+            return http.Response('{}', 404);
+          }),
+        ),
+      );
+      api.client.token = 'test-token';
+      TravelApi.currentUser = AppUser(
+        id: 3,
+        name: 'Zara Anselma',
+        email: 'zara@test',
+        isAdmin: false,
+      );
+      final store = SosIntentStore();
+      store.save(SosIntent(
+        key: 'sos-pending-restart',
+        payload: const {
+          'message': 'SOS lama',
+          'location': {'latitude': -6.2, 'longitude': 106.8},
+        },
+        userId: 3,
+        createdAt: DateTime.now().toUtc().subtract(const Duration(minutes: 2)),
+      ));
+
+      await tester.pumpWidget(createWidgetUnderTest(MapsPage(api: api)));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      expect(find.text('SOS belum terkonfirmasi terkirim'), findsOneWidget);
+      expect(posts, isEmpty); // belum ada request sebelum pengguna memilih
+
+      await tester.tap(find.text('Abaikan'));
+      await tester.pumpAndSettle();
+      expect(posts, isEmpty);
+      expect(store.load(3), isNull);
+    });
+
+    testWidgets('konfirmasi Kirim ulang mengirim key+payload lama', (tester) async {
+      setupScreen(tester);
+      final keys = <String>[];
+      final bodies = <String>[];
+      final api = TravelApi(
+        ApiClient(
+          baseUrl: 'http://test.local/api',
+          httpClient: MockClient((request) async {
+            if (request.url.path.contains('/me/location')) {
+              return http.Response('{"data":{"id":1}}', 200);
+            }
+            if (request.url.path.contains('/me/tracker')) {
+              return http.Response(
+                '{"data":{"identity":{"name":"Zara"},"group":{"code":"A"},"last_location":{"latitude":21.4,"longitude":39.8}}}',
+                200,
+              );
+            }
+            if (request.url.path.endsWith('/sos')) {
+              keys.add(request.headers['Idempotency-Key'] ?? '');
+              bodies.add(request.body);
+              return http.Response(
+                '{"data":{"id":5,"status":"received"},"replayed":true}',
+                200,
+              );
+            }
+            return http.Response('{}', 404);
+          }),
+        ),
+      );
+      api.client.token = 'test-token';
+      TravelApi.currentUser = AppUser(
+        id: 3,
+        name: 'Zara Anselma',
+        email: 'zara@test',
+        isAdmin: false,
+      );
+      final store = SosIntentStore();
+      store.save(SosIntent(
+        key: 'sos-pending-restart-2',
+        payload: const {
+          'message': 'SOS lama',
+          'location': {'latitude': -6.2, 'longitude': 106.8},
+        },
+        userId: 3,
+        createdAt: DateTime.now().toUtc().subtract(const Duration(minutes: 2)),
+      ));
+
+      await tester.pumpWidget(createWidgetUnderTest(MapsPage(api: api)));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kirim ulang SOS'));
+      await tester.pumpAndSettle();
+
+      expect(keys, ['sos-pending-restart-2']);
+      expect(bodies.single, contains('SOS lama'));
+      expect(find.textContaining('sudah pernah diterima server'), findsOneWidget);
+      expect(store.load(3), isNull);
     });
   });
 }
