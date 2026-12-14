@@ -9,7 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile_project_doa_ibu/core/api_client.dart';
 import 'package:mobile_project_doa_ibu/models/payment_models.dart';
-import 'package:mobile_project_doa_ibu/models/ticket_order.dart';
+import 'package:mobile_project_doa_ibu/models/ticket_order.dart' hide formatRupiah;
 import 'package:mobile_project_doa_ibu/services/travel_api.dart';
 import 'package:mobile_project_doa_ibu/ui/payment_manual/manual_payment_form.dart';
 import 'package:mobile_project_doa_ibu/ui/payment_manual/payment_manual_core.dart';

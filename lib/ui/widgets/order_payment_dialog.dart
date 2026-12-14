@@ -6,7 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/api_client.dart';
 import '../../core/smooth_page_route.dart';
 import '../../models/payment_models.dart';
-import '../../models/ticket_order.dart';
+import '../../models/ticket_order.dart' hide formatRupiah;
 import '../../services/travel_api.dart';
 import '../payment_manual/manual_payment_form.dart';
 import '../payment_manual/payment_manual_core.dart';
