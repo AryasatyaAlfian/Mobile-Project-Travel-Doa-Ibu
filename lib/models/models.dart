@@ -2,14 +2,23 @@
 library;
 
 class Paginated<T> {
-  Paginated({required this.items, required this.currentPage, required this.lastPage, required this.total,
+  Paginated({
+    required this.items,
+    required this.currentPage,
+    required this.lastPage,
+    required this.total,
   });
 
-  factory Paginated.fromJson(Map<String, dynamic> json, T Function(Map<String, dynamic>) fromItem,
+  factory Paginated.fromJson(
+    Map<String, dynamic> json,
+    T Function(Map<String, dynamic>) fromItem,
   ) {
     final meta = json['meta'] as Map<String, dynamic>? ?? const {};
     return Paginated(
-      items: (json['data'] as List).cast<Map<String, dynamic>>().map(fromItem).toList(),
+      items: (json['data'] as List)
+          .cast<Map<String, dynamic>>()
+          .map(fromItem)
+          .toList(),
       currentPage: meta['current_page'] as int? ?? 1,
       lastPage: meta['last_page'] as int? ?? 1,
       total: meta['total'] as int? ?? 0,
@@ -35,7 +44,8 @@ class PackageCategory {
     this.packagesCount,
   });
 
-  factory PackageCategory.fromJson(Map<String, dynamic> json) => PackageCategory(
+  factory PackageCategory.fromJson(Map<String, dynamic> json) =>
+      PackageCategory(
         id: json['id'] as int,
         name: json['name'] as String,
         slug: json['slug'] as String,
@@ -55,15 +65,19 @@ class PackageCategory {
 }
 
 class ItineraryDay {
-  ItineraryDay({required this.dayNumber, required this.title, this.description, this.meals,
+  ItineraryDay({
+    required this.dayNumber,
+    required this.title,
+    this.description,
+    this.meals,
   });
 
   factory ItineraryDay.fromJson(Map<String, dynamic> json) => ItineraryDay(
-        dayNumber: json['day_number'] as int,
-        title: json['title'] as String,
-        description: json['description'] as String?,
-        meals: json['meals'] as String?,
-      );
+    dayNumber: json['day_number'] as int,
+    title: json['title'] as String,
+    description: json['description'] as String?,
+    meals: json['meals'] as String?,
+  );
 
   final int dayNumber;
   final String title;
@@ -74,7 +88,8 @@ class ItineraryDay {
 class PackageFeatureItem {
   PackageFeatureItem({required this.title, this.icon, this.description});
 
-  factory PackageFeatureItem.fromJson(Map<String, dynamic> json) => PackageFeatureItem(
+  factory PackageFeatureItem.fromJson(Map<String, dynamic> json) =>
+      PackageFeatureItem(
         title: json['title'] as String? ?? '',
         icon: json['icon'] as String?,
         description: json['description'] as String?,
@@ -89,16 +104,14 @@ class OutlineItem {
   OutlineItem({required this.text, this.items = const []});
 
   factory OutlineItem.fromJson(Map<String, dynamic> json) => OutlineItem(
-        text: json['text'] as String? ?? '',
-        items: (json['items'] as List?)?.map((e) => '$e').toList() ?? const [],
-      );
+    text: json['text'] as String? ?? '',
+    items: (json['items'] as List?)?.map((e) => '$e').toList() ?? const [],
+  );
 
   final String text;
   final List<String> items;
 
-  Map<String, dynamic> toJson() => {
-        'text': text,
-        'items': items};
+  Map<String, dynamic> toJson() => {'text': text, 'items': items};
 }
 
 class DepartureGroupItem {
@@ -118,18 +131,25 @@ class DepartureGroupItem {
     this.accommodationUpdatedAt,
   });
 
-  factory DepartureGroupItem.fromJson(Map<String, dynamic> json) => DepartureGroupItem(
+  factory DepartureGroupItem.fromJson(Map<String, dynamic> json) =>
+      DepartureGroupItem(
         id: (json['id'] as num?)?.toInt() ?? 0,
         name: json['name'] as String? ?? '',
-        departureDate: json['departure_date'] != null ? DateTime.tryParse(json['departure_date'] as String) : null,
-        returnDate: json['return_date'] != null ? DateTime.tryParse(json['return_date'] as String) : null,
+        departureDate: json['departure_date'] != null
+            ? DateTime.tryParse(json['departure_date'] as String)
+            : null,
+        returnDate: json['return_date'] != null
+            ? DateTime.tryParse(json['return_date'] as String)
+            : null,
         price: (json['price'] as num?)?.toDouble(),
         quota: json['quota'] as int?,
         remainingQuota: json['remaining_quota'] as int?,
         isFull: json['is_full'] as bool? ?? false,
-        airlines: (json['airlines'] as List?)?.map((e) => '$e').toList() ?? const [],
+        airlines:
+            (json['airlines'] as List?)?.map((e) => '$e').toList() ?? const [],
         airlinesConfirmed: json['airlines_confirmed'] as bool? ?? false,
-        hotels: (json['hotels'] as List?)
+        hotels:
+            (json['hotels'] as List?)
                 ?.whereType<Map<String, dynamic>>()
                 .map(OutlineItem.fromJson)
                 .toList() ??
@@ -184,47 +204,61 @@ class TravelPackage {
   });
 
   factory TravelPackage.fromJson(Map<String, dynamic> json) => TravelPackage(
-        id: json['id'] as int,
-        name: json['name'] as String,
-        slug: json['slug'] as String,
-        formattedPrice: json['formatted_price'] as String? ?? 'Hubungi Kami',
-        excerpt: json['excerpt'] as String?,
-        duration: json['duration'] as String?,
-        departureDate: json['departure_date'] != null ? DateTime.tryParse(json['departure_date'] as String) : null,
-        startingPrice: (json['starting_price'] as num?)?.toDouble(),
-        quota: json['quota'] as int?,
-        remainingQuota: json['remaining_quota'] as int?,
-        isFull: json['is_full'] as bool? ?? false,
-        isFeatured: json['is_featured'] as bool? ?? false,
-        image: json['image'] as String?,
-        category: json['category'] is Map<String, dynamic>
-            ? PackageCategory.fromJson(json['category'] as Map<String, dynamic>)
-            : null,
-        description: json['description'] as String?,
-        airline: json['airline'] as String?,
-        hotel: json['hotel'] as String?,
-        meals: json['meals'] as String?,
-        pricing: json['pricing'] is Map ? (json['pricing'] as Map).cast<String, dynamic>() : null,
-        importantNotes: json['important_notes'] as String?,
-        departureGroups: (json['departure_groups'] as List?)
-                ?.cast<Map<String, dynamic>>()
-                .map(DepartureGroupItem.fromJson)
-                .toList() ??
-            const [],
-        images: (json['images'] as List?)?.map((e) => (e as Map)['url'] as String?).whereType<String>().toList() ?? const [],
-        itineraries: (json['itineraries'] as List?)
-                ?.cast<Map<String, dynamic>>()
-                .map(ItineraryDay.fromJson)
-                .toList() ??
-            const [],
-        features: (json['features'] as List?)
-                ?.cast<Map<String, dynamic>>()
-                .map(PackageFeatureItem.fromJson)
-                .toList() ??
-            const [],
-        inclusions: (json['inclusions'] as List?)?.map((e) => '$e').toList() ?? const [],
-        exclusions: (json['exclusions'] as List?)?.map((e) => '$e').toList() ?? const [],
-      );
+    id: json['id'] as int,
+    name: json['name'] as String,
+    slug: json['slug'] as String,
+    formattedPrice: json['formatted_price'] as String? ?? 'Hubungi Kami',
+    excerpt: json['excerpt'] as String?,
+    duration: json['duration'] as String?,
+    departureDate: json['departure_date'] != null
+        ? DateTime.tryParse(json['departure_date'] as String)
+        : null,
+    startingPrice: (json['starting_price'] as num?)?.toDouble(),
+    quota: json['quota'] as int?,
+    remainingQuota: json['remaining_quota'] as int?,
+    isFull: json['is_full'] as bool? ?? false,
+    isFeatured: json['is_featured'] as bool? ?? false,
+    image: json['image'] as String?,
+    category: json['category'] is Map<String, dynamic>
+        ? PackageCategory.fromJson(json['category'] as Map<String, dynamic>)
+        : null,
+    description: json['description'] as String?,
+    airline: json['airline'] as String?,
+    hotel: json['hotel'] as String?,
+    meals: json['meals'] as String?,
+    pricing: json['pricing'] is Map
+        ? (json['pricing'] as Map).cast<String, dynamic>()
+        : null,
+    importantNotes: json['important_notes'] as String?,
+    departureGroups:
+        (json['departure_groups'] as List?)
+            ?.cast<Map<String, dynamic>>()
+            .map(DepartureGroupItem.fromJson)
+            .toList() ??
+        const [],
+    images:
+        (json['images'] as List?)
+            ?.map((e) => (e as Map)['url'] as String?)
+            .whereType<String>()
+            .toList() ??
+        const [],
+    itineraries:
+        (json['itineraries'] as List?)
+            ?.cast<Map<String, dynamic>>()
+            .map(ItineraryDay.fromJson)
+            .toList() ??
+        const [],
+    features:
+        (json['features'] as List?)
+            ?.cast<Map<String, dynamic>>()
+            .map(PackageFeatureItem.fromJson)
+            .toList() ??
+        const [],
+    inclusions:
+        (json['inclusions'] as List?)?.map((e) => '$e').toList() ?? const [],
+    exclusions:
+        (json['exclusions'] as List?)?.map((e) => '$e').toList() ?? const [],
+  );
 
   final int id;
   final String name;
@@ -257,17 +291,23 @@ class TravelPackage {
 }
 
 class Testimonial {
-  Testimonial({required this.id, required this.customerName, required this.content, this.rating, this.tripType, this.photo,
+  Testimonial({
+    required this.id,
+    required this.customerName,
+    required this.content,
+    this.rating,
+    this.tripType,
+    this.photo,
   });
 
   factory Testimonial.fromJson(Map<String, dynamic> json) => Testimonial(
-        id: json['id'] as int,
-        customerName: json['customer_name'] as String,
-        content: json['content'] as String,
-        rating: json['rating'] as int?,
-        tripType: json['trip_type'] as String?,
-        photo: json['customer_photo'] as String?,
-      );
+    id: json['id'] as int,
+    customerName: json['customer_name'] as String,
+    content: json['content'] as String,
+    rating: json['rating'] as int?,
+    tripType: json['trip_type'] as String?,
+    photo: json['customer_photo'] as String?,
+  );
 
   final int id;
   final String customerName;
@@ -278,18 +318,27 @@ class Testimonial {
 }
 
 class BlogPost {
-  BlogPost({required this.id, required this.title, required this.slug, this.excerpt, this.content, this.image, this.publishedAt,
+  BlogPost({
+    required this.id,
+    required this.title,
+    required this.slug,
+    this.excerpt,
+    this.content,
+    this.image,
+    this.publishedAt,
   });
 
   factory BlogPost.fromJson(Map<String, dynamic> json) => BlogPost(
-        id: json['id'] as int,
-        title: json['title'] as String,
-        slug: json['slug'] as String,
-        excerpt: json['excerpt'] as String?,
-        content: json['content'] as String?,
-        image: json['featured_image'] as String?,
-        publishedAt: json['published_at'] != null ? DateTime.tryParse(json['published_at'] as String) : null,
-      );
+    id: json['id'] as int,
+    title: json['title'] as String,
+    slug: json['slug'] as String,
+    excerpt: json['excerpt'] as String?,
+    content: json['content'] as String?,
+    image: json['featured_image'] as String?,
+    publishedAt: json['published_at'] != null
+        ? DateTime.tryParse(json['published_at'] as String)
+        : null,
+  );
 
   final int id;
   final String title;
@@ -317,7 +366,8 @@ class AppUser {
     final String normalizedRole = rawRole == 'admin' || isAdminFlag
         ? 'admin'
         : (rawRole == 'muthawwif' ? 'muthawwif' : 'jemaah');
-    final String normalizedLabel = json['role_label'] as String? ??
+    final String normalizedLabel =
+        json['role_label'] as String? ??
         (normalizedRole == 'admin'
             ? 'Admin'
             : (normalizedRole == 'muthawwif' ? 'Muthawwif' : 'Jemaah'));
@@ -346,14 +396,14 @@ class AppUser {
   bool get isAdminRole => role == 'admin' || isAdmin;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'email': email,
-        'is_admin': isAdmin,
-        'role': role,
-        'role_label': roleLabel,
-        if (phone != null) 'phone': phone,
-      };
+    'id': id,
+    'name': name,
+    'email': email,
+    'is_admin': isAdmin,
+    'role': role,
+    'role_label': roleLabel,
+    if (phone != null) 'phone': phone,
+  };
 }
 
 class Muthawwif {
@@ -369,15 +419,16 @@ class Muthawwif {
   });
 
   factory Muthawwif.fromJson(Map<String, dynamic> json) => Muthawwif(
-        id: json['id'] as int,
-        name: json['name'] as String,
-        phone: json['phone'] as String?,
-        bio: json['bio'] as String?,
-        specialization: json['specialization'] as String?,
-        languages: (json['languages'] as List?)?.map((e) => '$e').toList() ?? const [],
-        yearsExperience: json['years_experience'] as int?,
-        avatar: json['avatar'] as String?,
-      );
+    id: json['id'] as int,
+    name: json['name'] as String,
+    phone: json['phone'] as String?,
+    bio: json['bio'] as String?,
+    specialization: json['specialization'] as String?,
+    languages:
+        (json['languages'] as List?)?.map((e) => '$e').toList() ?? const [],
+    yearsExperience: json['years_experience'] as int?,
+    avatar: json['avatar'] as String?,
+  );
 
   final int id;
   final String name;
@@ -389,7 +440,14 @@ class Muthawwif {
   final String? avatar;
 }
 
+/// Format tanggal untuk API Laravel: `YYYY-MM-DD` (tanpa jam/zona).
+String formatApiDate(DateTime date) =>
+    '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
 /// Data form pemesanan. Field & aturan sama dengan form /pemesanan di web.
+///
+/// Identitas (NIK, paspor, tanggal lahir) dikirim sebagai kolom terpisah sesuai
+/// validator `BookingInquiryRequest`; jangan pernah digabung ke special_requests.
 class BookingRequest {
   BookingRequest({
     required this.packageCategoryId,
@@ -400,11 +458,15 @@ class BookingRequest {
     required this.participants,
     this.packageId,
     this.departureGroupId,
+    this.nik,
+    this.passportNumber,
+    this.birthDate,
     this.preferredDate,
     this.specialRequests,
     this.contactPreference = 'whatsapp',
     this.roomType,
     this.paymentType = 'full',
+    this.termsAccepted = false,
   });
 
   final int packageCategoryId;
@@ -415,27 +477,42 @@ class BookingRequest {
   final String customerEmail;
   final String customerCity;
   final int participants;
+  final String? nik;
+  final String? passportNumber;
+  final DateTime? birthDate;
   final DateTime? preferredDate;
   final String? specialRequests;
   final String contactPreference; // whatsapp | email | phone
   final String? roomType;
-  final String paymentType;
+  final String paymentType; // full | dp
+  final bool termsAccepted;
 
-  Map<String, dynamic> toJson() => {
-        'package_category_id': packageCategoryId,
-        if (packageId != null) 'package_id': packageId,
-        if (departureGroupId != null) 'departure_group_id': departureGroupId,
-        if (roomType != null && roomType!.isNotEmpty) 'room_type': roomType,
-    'payment_type': paymentType,
-        'customer_name': customerName,
-        'customer_whatsapp': customerWhatsapp,
-        'customer_email': customerEmail,
-        'customer_city': customerCity,
-        'participants': participants,
-        if (departureGroupId == null && preferredDate != null)
-          'preferred_date': preferredDate!.toIso8601String().substring(0, 10),
-        if (specialRequests != null) 'special_requests': specialRequests,
-        'contact_preference': contactPreference,
-        'terms_accepted': true,
-      };
+  Map<String, dynamic> toJson() {
+    final notes = specialRequests?.trim();
+    final nikValue = nik?.trim() ?? '';
+    final passportValue = passportNumber?.trim() ?? '';
+    return {
+      'package_category_id': packageCategoryId,
+      if (packageId != null) 'package_id': packageId,
+      if (departureGroupId != null) 'departure_group_id': departureGroupId,
+      if (roomType != null && roomType!.isNotEmpty) 'room_type': roomType,
+      // Form booking hanya boleh dp|full; purpose remaining hanya untuk pembayaran.
+      if (paymentType == 'dp' || paymentType == 'full')
+        'payment_type': paymentType,
+      'customer_name': customerName,
+      'customer_whatsapp': customerWhatsapp,
+      'customer_email': customerEmail,
+      'customer_city': customerCity,
+      'participants': participants,
+      if (nikValue.isNotEmpty) 'nik': nikValue,
+      if (passportValue.isNotEmpty)
+        'passport_number': passportValue.toUpperCase(),
+      if (birthDate != null) 'birth_date': formatApiDate(birthDate!),
+      if (departureGroupId == null && preferredDate != null)
+        'preferred_date': formatApiDate(preferredDate!),
+      if (notes != null && notes.isNotEmpty) 'special_requests': notes,
+      'contact_preference': contactPreference,
+      'terms_accepted': termsAccepted,
+    };
+  }
 }
