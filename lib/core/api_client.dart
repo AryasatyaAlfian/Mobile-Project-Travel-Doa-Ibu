@@ -14,7 +14,6 @@ class ApiException implements Exception {
     this.errors = const {},
     this.errorCode,
     this.retryAfterSeconds,
-    this.data,
   });
 
   final String message;
@@ -28,21 +27,8 @@ class ApiException implements Exception {
   /// Nilai `Retry-After` (detik) bila server mengirimkannya dan bisa dibaca.
   final int? retryAfterSeconds;
 
-  /// Payload `data` pada respons error (mis. 409 `sos_status_changed` atau
-  /// 503 assistant yang tetap membawa `status`/`escalation`/`redacted`).
-  final Map<String, dynamic>? data;
-
   @override
   String toString() => message;
-}
-
-/// Respons API mentah beserta kode HTTP (dibutuhkan untuk membedakan 201 baru
-/// vs 200 reuse pada pembuatan transaksi online).
-class ApiResponse {
-  const ApiResponse({required this.statusCode, required this.body});
-
-  final int statusCode;
-  final Map<String, dynamic> body;
 }
 
 /// Wrapper tipis di atas package:http: JSON, token Bearer, dan error handling.
@@ -77,14 +63,8 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]) {
-    return _send(() => _http.post(_uri(path), headers: _headers(), body: jsonEncode(body ?? {})));
-  }
-
-  /// Seperti [post] tetapi mempertahankan kode status HTTP (201/200) untuk
-  /// kontrak yang membedakan transaksi baru vs dipakai ulang.
-  Future<ApiResponse> postWithStatus(String path, [Map<String, dynamic>? body]) {
-    return _sendResponse(
-      () => _http.post(_uri(path), headers: _headers(), body: jsonEncode(body ?? {})),
+    return _send(() => _http.post(_uri(path), headers: _headers(), body: jsonEncode(body ?? {}),
+      ),
     );
   }
 
@@ -98,15 +78,23 @@ class ApiClient {
           _uri(path),
           headers: {..._headers(), ...headers},
           body: jsonEncode(body),
-        ));
+        ),
+    );
   }
 
   Future<Map<String, dynamic>> patch(String path, Map<String, dynamic> body) {
-    return _send(() => _http.patch(_uri(path), headers: _headers(), body: jsonEncode(body)));
+    return _send(() => _http.patch(_uri(path), headers: _headers(), body: jsonEncode(body)),
+    );
   }
 
   Future<Map<String, dynamic>> put(String path, [Map<String, dynamic>? body]) {
-    return _send(() => _http.put(_uri(path), headers: _headers(), body: jsonEncode(body ?? {})));
+    return _send(() => _http.put(_uri(path), headers: _headers(), body: jsonEncode(body ?? {}),
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> delete(String path) {
+    return _send(() => _http.delete(_uri(path), headers: _headers()));
   }
 
 
@@ -124,14 +112,13 @@ class ApiClient {
         if (token != null) 'Authorization': 'Bearer $token',
       })
       ..fields.addAll(fields)
-      ..files.add(await http.MultipartFile.fromPath(field, filePath, filename: filename));
+      ..files.add(await http.MultipartFile.fromPath(field, filePath, filename: filename),
+      );
 
     final http.Response response;
     try {
-      // Gunakan klien yang disuntikkan agar upload bisa diuji dan mengikuti
-      // konfigurasi transport yang sama dengan request JSON.
-      final streamed = await _http.send(request).timeout(ApiConfig.timeout);
-      response = await http.Response.fromStream(streamed).timeout(ApiConfig.timeout);
+      final streamed = await request.send().timeout(ApiConfig.timeout);
+      response = await http.Response.fromStream(streamed);
     } on TimeoutException {
       throw ApiException('Unggahan melewati batas waktu. Coba lagi.');
     } catch (_) {
@@ -144,9 +131,11 @@ class ApiClient {
 
     final errors = <String, List<String>>{};
     if (body['errors'] is Map) {
-      (body['errors'] as Map).forEach((key, value) => errors['$key'] = (value as List).map((e) => '$e').toList());
+      (body['errors'] as Map).forEach((key, value) => errors['$key'] = (value as List).map((e) => '$e').toList(),
+      );
     }
-    throw ApiException(body['message'] as String? ?? 'Gagal mengunggah berkas (${response.statusCode}).', statusCode: response.statusCode, errors: errors);
+    throw ApiException(body['message'] as String? ?? 'Gagal mengunggah berkas (${response.statusCode}).', statusCode: response.statusCode, errors: errors,
+    );
   }
 
   /// Unduh isi berkas (dokumen) dengan token Bearer.
@@ -156,14 +145,18 @@ class ApiClient {
       response = await _http.get(_uri(path), headers: {
         'Accept': '*/*',
         if (token != null) 'Authorization': 'Bearer $token',
-      }).timeout(ApiConfig.timeout);
+      },
+          ).timeout(ApiConfig.timeout);
     } on TimeoutException {
       throw ApiException('Unduhan melewati batas waktu.');
     } catch (_) {
       throw ApiException('Tidak dapat mengunduh berkas.');
     }
-    if (response.statusCode >= 200 && response.statusCode < 300) return response.bodyBytes;
-    throw ApiException('Gagal mengunduh berkas (${response.statusCode}).', statusCode: response.statusCode);
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return response.bodyBytes;
+    }
+    throw ApiException('Gagal mengunduh berkas (${response.statusCode}).', statusCode: response.statusCode,
+    );
   }
 
   Uri _uri(String path, [Map<String, String>? query]) {
@@ -177,10 +170,8 @@ class ApiClient {
         if (token != null) 'Authorization': 'Bearer $token',
       };
 
-  Future<Map<String, dynamic>> _send(Future<http.Response> Function() request) async =>
-      (await _sendResponse(request)).body;
-
-  Future<ApiResponse> _sendResponse(Future<http.Response> Function() request) async {
+  Future<Map<String, dynamic>> _send(Future<http.Response> Function() request,
+  ) async {
     final http.Response response;
     try {
       response = await request().timeout(ApiConfig.timeout);
@@ -202,9 +193,7 @@ class ApiClient {
     }
     final body = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{'data': decoded};
 
-    if (response.statusCode >= 200 && response.statusCode < 300) {
-      return ApiResponse(statusCode: response.statusCode, body: body);
-    }
+    if (response.statusCode >= 200 && response.statusCode < 300) return body;
 
     return _throwApiError(response, body);
   }
@@ -218,14 +207,12 @@ class ApiClient {
     }
     final rawCode = body['code'] ?? body['error_code'] ?? body['error'];
     final retryHeader = response.headers['retry-after'];
-    final rawData = body['data'];
     throw ApiException(
       body['message'] as String? ?? 'Terjadi kesalahan (${response.statusCode}).',
       statusCode: response.statusCode,
       errors: errors,
       errorCode: rawCode is String ? rawCode : (rawCode?.toString()),
       retryAfterSeconds: retryHeader == null ? null : int.tryParse(retryHeader.trim()),
-      data: rawData is Map ? rawData.cast<String, dynamic>() : null,
     );
   }
 }

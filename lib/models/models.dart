@@ -2,9 +2,11 @@
 library;
 
 class Paginated<T> {
-  Paginated({required this.items, required this.currentPage, required this.lastPage, required this.total});
+  Paginated({required this.items, required this.currentPage, required this.lastPage, required this.total,
+  });
 
-  factory Paginated.fromJson(Map<String, dynamic> json, T Function(Map<String, dynamic>) fromItem) {
+  factory Paginated.fromJson(Map<String, dynamic> json, T Function(Map<String, dynamic>) fromItem,
+  ) {
     final meta = json['meta'] as Map<String, dynamic>? ?? const {};
     return Paginated(
       items: (json['data'] as List).cast<Map<String, dynamic>>().map(fromItem).toList(),
@@ -53,7 +55,8 @@ class PackageCategory {
 }
 
 class ItineraryDay {
-  ItineraryDay({required this.dayNumber, required this.title, this.description, this.meals});
+  ItineraryDay({required this.dayNumber, required this.title, this.description, this.meals,
+  });
 
   factory ItineraryDay.fromJson(Map<String, dynamic> json) => ItineraryDay(
         dayNumber: json['day_number'] as int,
@@ -95,8 +98,7 @@ class OutlineItem {
 
   Map<String, dynamic> toJson() => {
         'text': text,
-        'items': items,
-      };
+        'items': items};
 }
 
 class DepartureGroupItem {
@@ -255,7 +257,8 @@ class TravelPackage {
 }
 
 class Testimonial {
-  Testimonial({required this.id, required this.customerName, required this.content, this.rating, this.tripType, this.photo});
+  Testimonial({required this.id, required this.customerName, required this.content, this.rating, this.tripType, this.photo,
+  });
 
   factory Testimonial.fromJson(Map<String, dynamic> json) => Testimonial(
         id: json['id'] as int,
@@ -275,7 +278,8 @@ class Testimonial {
 }
 
 class BlogPost {
-  BlogPost({required this.id, required this.title, required this.slug, this.excerpt, this.content, this.image, this.publishedAt});
+  BlogPost({required this.id, required this.title, required this.slug, this.excerpt, this.content, this.image, this.publishedAt,
+  });
 
   factory BlogPost.fromJson(Map<String, dynamic> json) => BlogPost(
         id: json['id'] as int,
@@ -400,10 +404,7 @@ class BookingRequest {
     this.specialRequests,
     this.contactPreference = 'whatsapp',
     this.roomType,
-    this.nik,
-    this.passportNumber,
-    this.birthDate,
-    this.paymentType,
+    this.paymentType = 'full',
   });
 
   final int packageCategoryId;
@@ -418,28 +419,14 @@ class BookingRequest {
   final String? specialRequests;
   final String contactPreference; // whatsapp | email | phone
   final String? roomType;
-
-  /// Kolom identitas yang dikirim terpisah (bukan lagi di `special_requests`).
-  final String? nik;
-  final String? passportNumber;
-  final DateTime? birthDate;
-
-  /// `full` atau `dp`; DP hanya dipilih bila server menyediakan nominalnya.
-  final String? paymentType;
+  final String paymentType;
 
   Map<String, dynamic> toJson() => {
         'package_category_id': packageCategoryId,
         if (packageId != null) 'package_id': packageId,
         if (departureGroupId != null) 'departure_group_id': departureGroupId,
         if (roomType != null && roomType!.isNotEmpty) 'room_type': roomType,
-        if (nik != null && nik!.isNotEmpty) 'nik': nik,
-        if (passportNumber != null && passportNumber!.isNotEmpty)
-          'passport_number': passportNumber,
-        if (birthDate != null)
-          'birth_date':
-              '${birthDate!.year.toString().padLeft(4, '0')}-${birthDate!.month.toString().padLeft(2, '0')}-${birthDate!.day.toString().padLeft(2, '0')}',
-        if (paymentType != null && paymentType!.isNotEmpty)
-          'payment_type': paymentType,
+    'payment_type': paymentType,
         'customer_name': customerName,
         'customer_whatsapp': customerWhatsapp,
         'customer_email': customerEmail,

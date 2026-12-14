@@ -60,9 +60,7 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
-            body: TicketPage(),
-          ),
-        ),
+            body: TicketPage())),
       );
       await tester.pumpAndSettle();
 
@@ -78,7 +76,8 @@ void main() {
       expect(find.text('Lihat Detail'), findsWidgets);
     });
 
-    testWidgets('menekan Bukti Pembayaran menampilkan dialog tanpa overflow pada nama paket panjang', (tester) async {
+    testWidgets(
+      'pesanan lokal tidak menampilkan alur pembayaran yang tidak didukung backend', (tester) async {
       tester.view.physicalSize = const Size(414, 896);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -93,28 +92,19 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
-            body: TicketPage(),
-          ),
-        ),
+            body: TicketPage())),
       );
       await tester.pumpAndSettle();
 
-      // Tekan tombol Bukti Pembayaran pada tiket pertama
-      await tester.tap(find.text('Bukti Pembayaran').first);
+        await tester.tap(find.text('Bukti Pembayaran').first);
       await tester.pumpAndSettle();
 
-      // Verifikasi dialog bukti pembayaran muncul tanpa overflow
-      expect(find.text('Bukti Pembayaran'), findsWidgets);
-      expect(find.text('Paket'), findsOneWidget);
-      expect(find.text('Open Trip Labuan Bajo 3 Hari 2 Malam'), findsWidgets);
-      expect(find.text('test'), findsOneWidget);
-      expect(find.text('Belum tercatat'), findsOneWidget);
-
-      // Tutup dialog
-      await tester.tap(find.byIcon(Icons.close_rounded));
-      await tester.pumpAndSettle();
+        expect(find.text('Pembayaran hanya tersedia untuk pesanan dari server.'), findsOneWidget,
+        );
+      expect(find.text('Transfer Bank / Midtrans'), findsNothing);
       expect(find.byType(Dialog), findsNothing);
-    });
+    },
+    );
 
     testWidgets('berpindah ke tab Riwayat Order dengan mulus', (tester) async {
       tester.view.physicalSize = const Size(414, 896);
@@ -125,9 +115,7 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
-            body: TicketPage(),
-          ),
-        ),
+            body: TicketPage())),
       );
       await tester.pumpAndSettle();
 
@@ -148,9 +136,7 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
-            body: TicketPage(),
-          ),
-        ),
+            body: TicketPage())),
       );
       await tester.pumpAndSettle();
 
@@ -158,15 +144,14 @@ void main() {
       await tester.tap(find.text('Lihat Detail').first);
       await tester.pumpAndSettle();
 
-      // Masuk ke Detail Order (Gambar 2)
-      expect(find.text('Grup WhatsApp Keberangkatan'), findsOneWidget);
-      expect(find.text('Gabung Grup WhatsApp'), findsOneWidget);
+        // Detail order hanya menampilkan data yang tersedia untuk pesanan.
+        expect(find.text('Grup WhatsApp Keberangkatan'), findsNothing);
       expect(find.text('Detail Penerbangan'), findsOneWidget);
       expect(find.text('Detail Pesanan'), findsOneWidget);
       expect(find.text('Pembayaran'), findsOneWidget);
-      expect(find.text('Tour Leader'), findsOneWidget);
       expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
-    });
+    },
+    );
 
     testWidgets('menekan riwayat order berpindah ke Halaman E-Tiket (Gambar 1)', (tester) async {
       tester.view.physicalSize = const Size(414, 896);
@@ -177,9 +162,7 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
-            body: TicketPage(),
-          ),
-        ),
+            body: TicketPage())),
       );
       await tester.pumpAndSettle();
 
@@ -195,7 +178,8 @@ void main() {
       // Verifikasi masuk ke Halaman E-Tiket (Gambar 1)
       expect(find.text('E-Tiket'), findsOneWidget);
       expect(find.text('CGK'), findsOneWidget);
-      expect(find.text('Tunjukkan QR ini saat check-in di bandara'), findsOneWidget);
+      expect(find.text('QR resmi belum diterbitkan untuk pesanan ini.'), findsOneWidget,
+        );
       expect(find.text('Bagikan'), findsOneWidget);
       expect(find.text('Unduh E-Tiket'), findsOneWidget);
 
@@ -204,7 +188,8 @@ void main() {
       await tester.pump();
       await tester.pumpAndSettle();
       expect(find.text('Riwayat Order'), findsWidgets);
-    });
+    },
+    );
 
     testWidgets('alur dialog pembatalan/penghapusan tiket', (tester) async {
       tester.view.physicalSize = const Size(414, 896);
@@ -234,10 +219,82 @@ void main() {
       await tester.pumpAndSettle();
 
       // Tiket 981747 telah terhapus
-      expect(TicketService.instance.getTickets().any((t) => t.id == '981747'), isFalse);
+      expect(TicketService.instance.getTickets().any((t) => t.id == '981747'), isFalse,
+      );
     });
 
-    testWidgets('integrasi MainScreen dengan 4 item tab bottom navbar', (tester) async {
+    testWidgets('Detail Order membatalkan booking melalui endpoint backend', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(414, 896);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var cancelled = false;
+      final calls = <String>[];
+      final api = TravelApi(
+        ApiClient(
+          baseUrl: 'http://test.local/api',
+          httpClient: MockClient((request) async {
+            calls.add('${request.method} ${request.url.path}');
+            if (request.method == 'GET' &&
+                request.url.path == '/api/me/bookings') {
+              return http.Response(
+                jsonEncode({
+                  'data': [
+                    {
+                      'id': 55,
+                      'booking_code': 'TDI-000055',
+                      'status': cancelled ? 'cancelled' : 'new',
+                      'status_group': cancelled ? 'cancelled' : 'active',
+                      'can_cancel': !cancelled,
+                      'status_label': cancelled ? 'Dibatalkan' : 'Menunggu',
+                      'package_name': 'Paket Uji',
+                      'customer_name': 'Sari',
+                      'participants': 1,
+                      'billing': {'payment_status': 'unpaid'},
+                    },
+                  ],
+                  'meta': {'current_page': 1, 'last_page': 1},
+                }),
+                200,
+              );
+            }
+            if (request.method == 'POST' &&
+                request.url.path == '/api/me/bookings/55/cancel') {
+              cancelled = true;
+              return http.Response(
+                jsonEncode({'message': 'Pesanan berhasil dibatalkan.'}),
+                200,
+              );
+            }
+            return http.Response('{"message":"Unexpected request"}', 404);
+          }),
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TicketPage(api: api, initialTicketId: 'TDI-000055'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Order ID #TDI-000055'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.delete_outline_rounded));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ya, Batalkan'));
+      await tester.pumpAndSettle();
+
+      expect(calls, contains('POST /api/me/bookings/55/cancel'));
+      expect(find.text('Pesanan berhasil dibatalkan.'), findsOneWidget);
+    });
+
+    testWidgets('integrasi MainScreen dengan 4 item tab bottom navbar', (tester,
+    ) async {
       tester.view.physicalSize = const Size(414, 896);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -253,13 +310,12 @@ void main() {
           headers: {'content-type': 'application/json'},
         );
       });
-      final api = TravelApi(ApiClient(httpClient: mockClient, baseUrl: 'http://test/api/v1'));
+      final api = TravelApi(ApiClient(httpClient: mockClient, baseUrl: 'http://test/api/v1'),
+      );
 
       await tester.pumpWidget(
         MaterialApp(
-          home: MainScreen(api: api),
-        ),
-      );
+          home: MainScreen(api: api)));
       await tester.pumpAndSettle();
 
       // Tekan ikon tiket di bottom navbar (index 1)
@@ -274,7 +330,8 @@ void main() {
       expect(find.text('Tiket Saya'), findsWidgets);
     });
 
-    testWidgets('menampilkan skeleton loading saat isLoading = true', (tester) async {
+    testWidgets('menampilkan skeleton loading saat isLoading = true', (tester,
+    ) async {
       tester.view.physicalSize = const Size(414, 896);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -283,9 +340,7 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
-            body: TicketPage(isLoading: true),
-          ),
-        ),
+            body: TicketPage(isLoading: true))),
       );
       await tester.pump();
 
@@ -301,9 +356,7 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
-            body: TicketPage(),
-          ),
-        ),
+            body: TicketPage())),
       );
       await tester.pumpAndSettle();
 
@@ -319,8 +372,9 @@ void main() {
       await tester.tap(find.text('Pilih Detail').first);
       await tester.pumpAndSettle();
 
-      // Menampilkan rincian lengkap Detail Order sesuai pesanan yang dipilih
-      expect(find.text('Grup WhatsApp Keberangkatan'), findsOneWidget);
+        // Menampilkan detail pesanan yang dipilih tanpa data grup palsu.
+        expect(find.text('Grup WhatsApp Keberangkatan'), findsNothing);
+        expect(find.text('Detail Pesanan'), findsOneWidget);
       expect(find.text('Ganti Pesanan'), findsOneWidget);
 
       // Tekan tombol Ganti Pesanan untuk kembali ke daftar pilihan pesanan
@@ -329,7 +383,7 @@ void main() {
 
       // Kembali ke tampilan pilihan pesanan
       expect(find.text('Pilih Pesanan'), findsOneWidget);
-    });
+    },
+    );
   });
 }
-

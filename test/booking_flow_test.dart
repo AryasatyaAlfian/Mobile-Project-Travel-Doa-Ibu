@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_project_doa_ibu/core/api_client.dart';
 import 'package:mobile_project_doa_ibu/models/models.dart';
-import 'package:mobile_project_doa_ibu/services/ticket_service.dart';
 import 'package:mobile_project_doa_ibu/services/travel_api.dart';
 import 'package:mobile_project_doa_ibu/ui/booking_form_page.dart';
 import 'package:mobile_project_doa_ibu/ui/package_detail_page.dart';
@@ -12,9 +11,14 @@ class MockApiClient extends ApiClient {
 
   Map<String, dynamic>? lastPostPayload;
   String? lastPostPath;
+  bool authenticated = false;
 
   @override
-  Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]) async {
+  String? get token => authenticated ? 'test-token' : null;
+
+  @override
+  Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body,
+  ]) async {
     lastPostPath = path;
     lastPostPayload = body;
 
@@ -23,6 +27,7 @@ class MockApiClient extends ApiClient {
         'message': 'Pemesanan Anda telah kami terima. Tim kami akan menghubungi dalam 1×24 jam.',
         'data': {
           'id': 99,
+          'booking_code': 'TDI-000099',
           'status': 'new',
           'customer_name': body?['customer_name'] ?? 'Zara',
           'participants': body?['participants'] ?? 2,
@@ -33,7 +38,26 @@ class MockApiClient extends ApiClient {
   }
 
   @override
-  Future<Map<String, dynamic>> get(String path, {Map<String, dynamic>? query}) async {
+  Future<Map<String, dynamic>> get(String path, {Map<String, dynamic>? query,
+  }) async {
+    if (path == '/me/bookings') {
+      return {
+        'data': [
+          {
+            'id': 99,
+            'booking_code': 'TDI-000099',
+            'status': 'new',
+            'status_group': 'active',
+            'can_cancel': true,
+            'package_name': 'Paket Umrah Plus Turki 15 Hari',
+            'customer_name': 'Zara Anselma',
+            'participants': 2,
+            'billing': {'payment_status': 'unpaid'},
+          },
+        ],
+        'meta': {'current_page': 1, 'last_page': 1},
+      };
+    }
     if (path == '/packages/paket-umrah-reguler-12-hari') {
       return {
         'data': {
@@ -48,8 +72,10 @@ class MockApiClient extends ApiClient {
           'meals': '3x sehari menu Indonesia',
           'category': {'id': 1, 'name': 'Paket Umrah', 'slug': 'umrah'},
           'features': [
-            {'title': 'Bus AC Eksklusif', 'icon': 'bus', 'description': 'Transportasi jemaah'},
-            {'title': 'Bimbingan Muthawwif', 'icon': 'mutawif', 'description': 'Pendamping bersertifikat'},
+            {'title': 'Bus AC Eksklusif', 'icon': 'bus', 'description': 'Transportasi jemaah',
+            },
+            {'title': 'Bimbingan Muthawwif', 'icon': 'mutawif', 'description': 'Pendamping bersertifikat',
+            },
           ],
           'itineraries': [
             {
@@ -86,8 +112,7 @@ class MockApiClient extends ApiClient {
           'pricing': {
             'quad': 35000000,
             'triple': 37500000,
-            'double': 40500000,
-          },
+            'double': 40500000},
           'departure_groups': [
             {
               'id': 101,
@@ -134,8 +159,7 @@ void main() {
       pricing: const {
         'quad': 35000000,
         'triple': 37500000,
-        'double': 40500000,
-      },
+        'double': 40500000},
       departureGroups: [
         DepartureGroupItem(
           id: 101,
@@ -173,7 +197,8 @@ void main() {
       expect(find.text('Jadwal Keberangkatan'), findsOneWidget);
       expect(find.text('Pilihan Tipe Kamar'), findsOneWidget);
       expect(find.text('Pesan Sekarang'), findsOneWidget);
-    });
+    },
+    );
 
     testWidgets('dapat memilih tipe kamar dan mengubah total biaya di bottom bar', (tester) async {
       tester.view.physicalSize = const Size(1080, 3000);
@@ -201,7 +226,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Rp 40.500.000'), findsWidgets);
-    });
+    },
+    );
 
     testWidgets('menampilkan data dinamis dari database (hotel, itinerary, fasilitas, inclusions)', (tester) async {
       tester.view.physicalSize = const Size(1080, 4000);
@@ -233,8 +259,10 @@ void main() {
           ),
         ],
         features: [
-          PackageFeatureItem(title: 'Bus AC Eksklusif', icon: 'bus', description: 'Transportasi jemaah'),
-          PackageFeatureItem(title: 'Bimbingan Muthawwif', icon: 'mutawif', description: 'Pendamping bersertifikat'),
+          PackageFeatureItem(title: 'Bus AC Eksklusif', icon: 'bus', description: 'Transportasi jemaah',
+            ),
+          PackageFeatureItem(title: 'Bimbingan Muthawwif', icon: 'mutawif', description: 'Pendamping bersertifikat',
+            ),
         ],
         inclusions: ['Tiket Pesawat PP', 'Air Zamzam 5L'],
         exclusions: ['Pembuatan Paspor'],
@@ -267,11 +295,13 @@ void main() {
       expect(find.text('Tiket Pesawat PP'), findsOneWidget);
       expect(find.text('Air Zamzam 5L'), findsOneWidget);
       expect(find.text('Pembuatan Paspor'), findsOneWidget);
-    });
+    },
+    );
   });
 
   group('BookingFormPage Multi-Step Tests', () {
-    testWidgets('Step 1 validasi form data diri dan navigasi ke Step 2', (tester) async {
+    testWidgets('Step 1 validasi form data diri dan navigasi ke Step 2', (tester,
+    ) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -297,9 +327,12 @@ void main() {
 
       // Isi NIK 16 digit, Paspor, WA, Email
       await tester.enterText(find.byType(TextField).at(1), '3201010101010001');
-      await tester.enterText(find.byType(TextField).at(2), 'C1234567'); // Paspor
-      await tester.enterText(find.byType(TextField).at(3), '081234567890'); // WhatsApp
-      await tester.enterText(find.byType(TextField).at(4), 'zara@example.com'); // Email
+      await tester.enterText(find.byType(TextField).at(2), 'C1234567',
+      ); // Paspor
+      await tester.enterText(find.byType(TextField).at(3), '081234567890',
+      ); // WhatsApp
+      await tester.enterText(find.byType(TextField).at(4), 'zara@example.com',
+      ); // Email
 
       await tester.tap(find.text('Lanjut ke Detail Pesanan'));
       await tester.pumpAndSettle();
@@ -309,7 +342,8 @@ void main() {
       expect(find.text('Jumlah Jemaah'), findsOneWidget);
     });
 
-    testWidgets('Step 2 kalkulasi harga dinamis dan navigasi ke Step 3 Pembayaran', (tester) async {
+    testWidgets(
+      'Step 2 kalkulasi harga dinamis dan ringkasan tanpa pembayaran simulasi', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -324,9 +358,11 @@ void main() {
 
       // Isi Step 1
       await tester.enterText(find.byType(TextField).at(0), 'Zara Anselma');
-      await tester.enterText(find.byType(TextField).at(1), '3201010101010001');
+      await tester.enterText(find.byType(TextField).at(1), '3201010101010001',
+        );
       await tester.enterText(find.byType(TextField).at(3), '081234567890');
-      await tester.enterText(find.byType(TextField).at(4), 'zara@example.com');
+      await tester.enterText(find.byType(TextField).at(4), 'zara@example.com',
+        );
       await tester.tap(find.text('Lanjut ke Detail Pesanan'));
       await tester.pumpAndSettle();
 
@@ -337,14 +373,15 @@ void main() {
       await tester.tap(find.text('Lanjut ke Konfirmasi Pesanan'));
       await tester.pumpAndSettle();
 
-      // Verifikasi layar pembayaran aktif
-      expect(find.text('Tagihan Anda'), findsOneWidget);
-      expect(find.text('Konfirmasi Pesanan'), findsOneWidget);
-      expect(find.text('Tagihan Anda'), findsOneWidget);
-      expect(find.textContaining('Pembayaran dilakukan manual'), findsOneWidget);
-    });
+        expect(find.text('Kirim Permintaan'), findsOneWidget);
+      expect(find.text('Bayar Sekarang'), findsNothing);
+      expect(find.text('Virtual Account'), findsNothing);
+      expect(find.text('Sisa Waktu'), findsNothing);
+    },
+    );
 
-    testWidgets('Step 3 proses pembayaran memanggil API bookings dengan departure_group_id', (tester) async {
+    testWidgets(
+      'Step 3 membuat booking ke backend dan membuka pesanan server', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -359,9 +396,11 @@ void main() {
 
       // Step 1
       await tester.enterText(find.byType(TextField).at(0), 'Zara Anselma');
-      await tester.enterText(find.byType(TextField).at(1), '3201010101010001');
+      await tester.enterText(find.byType(TextField).at(1), '3201010101010001',
+        );
       await tester.enterText(find.byType(TextField).at(3), '081234567890');
-      await tester.enterText(find.byType(TextField).at(4), 'zara@example.com');
+      await tester.enterText(find.byType(TextField).at(4), 'zara@example.com',
+        );
       await tester.tap(find.text('Lanjut ke Detail Pesanan'));
       await tester.pumpAndSettle();
 
@@ -369,8 +408,10 @@ void main() {
       await tester.tap(find.text('Lanjut ke Konfirmasi Pesanan'));
       await tester.pumpAndSettle();
 
-      // Step 3: Tekan Konfirmasi Pesanan
-      await tester.tap(find.text('Konfirmasi Pesanan'));
+        mockClient.authenticated = true;
+
+        // Step 3: Kirim permintaan pemesanan
+        await tester.tap(find.text('Kirim Permintaan'));
       await tester.pump();
       await tester.pumpAndSettle();
 
@@ -378,26 +419,23 @@ void main() {
       expect(mockClient.lastPostPath, '/bookings');
       expect(mockClient.lastPostPayload?['departure_group_id'], 101);
       expect(mockClient.lastPostPayload?['customer_name'], 'Zara Anselma');
-      expect(mockClient.lastPostPayload?['customer_whatsapp'], '081234567890');
+      expect(mockClient.lastPostPayload?['customer_whatsapp'], '081234567890',
+        );
+        expect(mockClient.lastPostPayload?['payment_type'], 'full');
       expect(mockClient.lastPostPayload?['terms_accepted'], true);
 
-      // Verifikasi dialog sukses muncul dan ada tombol Lihat Tiket Saya
-      expect(find.text('Pemesanan Berhasil!'), findsOneWidget);
-      expect(find.text('Lihat Tiket Saya'), findsOneWidget);
+        expect(find.text('Pemesanan Berhasil!'), findsOneWidget);
+      expect(find.text('Kode pemesanan: TDI-000099'), findsOneWidget);
+        expect(find.text('Lihat Pesanan Saya'), findsOneWidget);
 
-      // Verifikasi tiket tersimpan di TicketService
-      final tickets = TicketService.instance.getActiveTickets();
-      expect(tickets.isNotEmpty, true);
-      expect(tickets.first.packageName, testPackage.name);
-      expect(tickets.first.passengerName, 'Zara Anselma');
-
-      // Tekan tombol Lihat Tiket Saya dan verifikasi redirection ke MainScreen (Tab Tiket)
-      await tester.tap(find.text('Lihat Tiket Saya'));
+        await tester.tap(find.text('Lihat Pesanan Saya'));
       await tester.pump();
       await tester.pumpAndSettle();
 
       // Memastikan sudah berpindah ke Halaman Tiket
       expect(find.byKey(const ValueKey('ticket_page')), findsOneWidget);
-    });
+        expect(find.text('Order ID #TDI-000099'), findsOneWidget);
+      },
+    );
   });
 }

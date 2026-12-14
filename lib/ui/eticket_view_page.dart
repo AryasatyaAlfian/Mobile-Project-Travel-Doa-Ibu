@@ -2,15 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'package:qr_flutter/qr_flutter.dart';
+
 import '../models/ticket_order.dart';
 
 /// Halaman E-Tiket Digital (Boarding Pass) sesuai Gambar 1
-/// Menggunakan custom clipper untuk lekukan tiket fisik dan procedural QR painter.
+/// QR hanya dirender dari token tiket yang ditandatangani backend.
 class ETicketViewPage extends StatelessWidget {
   const ETicketViewPage({
     super.key,
-    required this.ticket,
-  });
+    required this.ticket});
 
   final TicketOrder ticket;
 
@@ -69,7 +70,8 @@ class ETicketViewPage extends StatelessWidget {
               children: [
                 // Header Navigasi
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12,
+                  ),
                   child: Row(
                     children: [
                       InkWell(
@@ -89,7 +91,8 @@ class ETicketViewPage extends StatelessWidget {
                               ),
                             ],
                           ),
-                          child: const Icon(Icons.arrow_back, color: _ink, size: 20),
+                          child: const Icon(Icons.arrow_back, color: _ink, size: 20,
+                          ),
                         ),
                       ),
                       Expanded(
@@ -117,9 +120,7 @@ class ETicketViewPage extends StatelessWidget {
                     padding: EdgeInsets.fromLTRB(20, 8, 20, bottomInset + 100),
                     child: Column(
                       children: [
-                        _buildTicketCard(context),
-                      ],
-                    ),
+                        _buildTicketCard(context)]),
                   ),
                 ),
               ],
@@ -160,7 +161,8 @@ class ETicketViewPage extends StatelessWidget {
                           );
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Tautan E-Tiket berhasil disalin!', style: GoogleFonts.poppins(fontSize: 13)),
+                              content: Text('Tautan E-Tiket berhasil disalin!', style: GoogleFonts.poppins(fontSize: 13),
+                              ),
                               backgroundColor: const Color(0xFF2E7D32),
                               behavior: SnackBarBehavior.floating,
                             ),
@@ -169,7 +171,8 @@ class ETicketViewPage extends StatelessWidget {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            const Icon(Icons.share_outlined, color: _ink, size: 18),
+                            const Icon(Icons.share_outlined, color: _ink, size: 18,
+                            ),
                             const SizedBox(width: 6),
                             Flexible(
                               child: Text(
@@ -213,7 +216,8 @@ class ETicketViewPage extends StatelessWidget {
                         onTap: () {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('E-Tiket ${ticket.bookingCode} berhasil diunduh.', style: GoogleFonts.poppins(fontSize: 13)),
+                              content: Text('E-Tiket ${ticket.bookingCode} berhasil diunduh.', style: GoogleFonts.poppins(fontSize: 13),
+                              ),
                               backgroundColor: const Color(0xFF2E7D32),
                               behavior: SnackBarBehavior.floating,
                             ),
@@ -222,7 +226,8 @@ class ETicketViewPage extends StatelessWidget {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            const Icon(Icons.file_download_outlined, color: _ink, size: 18),
+                            const Icon(Icons.file_download_outlined, color: _ink, size: 18,
+                            ),
                             const SizedBox(width: 6),
                             Flexible(
                               child: Text(
@@ -284,7 +289,8 @@ class ETicketViewPage extends StatelessWidget {
                       ),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xFFE8F5E9),
                         borderRadius: BorderRadius.circular(20),
@@ -292,7 +298,8 @@ class ETicketViewPage extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.check_circle_rounded, size: 14, color: Color(0xFF2E7D32)),
+                          const Icon(Icons.check_circle_rounded, size: 14, color: Color(0xFF2E7D32),
+                          ),
                           const SizedBox(width: 4),
                           Text(
                             'Dikonfirmasi',
@@ -339,7 +346,8 @@ class ETicketViewPage extends StatelessWidget {
                             ticket.originCity,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.poppins(fontSize: 11, color: Colors.grey.shade600),
+                            style: GoogleFonts.poppins(fontSize: 11, color: Colors.grey.shade600,
+                            ),
                           ),
                           const SizedBox(height: 6),
                           Text(
@@ -354,7 +362,8 @@ class ETicketViewPage extends StatelessWidget {
                             'Kam, 15 Jan 2026',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.poppins(fontSize: 10, color: Colors.grey.shade500),
+                            style: GoogleFonts.poppins(fontSize: 10, color: Colors.grey.shade500,
+                            ),
                           ),
                         ],
                       ),
@@ -370,7 +379,8 @@ class ETicketViewPage extends StatelessWidget {
                             Stack(
                               alignment: Alignment.center,
                               children: [
-                                Divider(color: Colors.grey.shade300, thickness: 1.2),
+                                Divider(color: Colors.grey.shade300, thickness: 1.2,
+                                ),
                                 Container(
                                   padding: const EdgeInsets.all(5),
                                   decoration: const BoxDecoration(
@@ -420,7 +430,8 @@ class ETicketViewPage extends StatelessWidget {
                             ticket.destinationCity,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.poppins(fontSize: 11, color: Colors.grey.shade600),
+                            style: GoogleFonts.poppins(fontSize: 11, color: Colors.grey.shade600,
+                            ),
                           ),
                           const SizedBox(height: 6),
                           Text(
@@ -435,7 +446,8 @@ class ETicketViewPage extends StatelessWidget {
                             'Jum, 16 Jan 2026',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.poppins(fontSize: 10, color: Colors.grey.shade500),
+                            style: GoogleFonts.poppins(fontSize: 10, color: Colors.grey.shade500,
+                            ),
                           ),
                         ],
                       ),
@@ -490,7 +502,6 @@ class ETicketViewPage extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
             child: Column(
               children: [
-                // QR Code Prosedural (Presisi, zero dependency)
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
@@ -501,14 +512,28 @@ class ETicketViewPage extends StatelessWidget {
                   child: SizedBox(
                     width: 190,
                     height: 190,
-                    child: CustomPaint(
-                      painter: _ProceduralQRPainter(seed: ticket.id),
+                    child: ticket.qrToken == null
+                        ? const Center(
+                            child: Padding(
+                              padding: EdgeInsets.all(16),
+                              child: Text(
+                                'QR resmi belum diterbitkan untuk pesanan ini.',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          )
+                        : QrImageView(
+                            data: ticket.qrToken!,
+                            version: QrVersions.auto,
+                            errorCorrectionLevel: QrErrorCorrectLevel.M,
                     ),
                   ),
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Tunjukkan QR ini saat check-in di bandara',
+                  ticket.qrToken == null
+                      ? 'E-tiket tersedia setelah pesanan dikonfirmasi'
+                      : 'Tunjukkan QR resmi ini saat check-in',
                   style: GoogleFonts.poppins(
                     fontSize: 12,
                     color: Colors.grey.shade600,
@@ -516,7 +541,9 @@ class ETicketViewPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'No. Tiket ${ticket.ticketNumber}',
+                  ticket.ticketNumber.isEmpty
+                      ? 'Nomor tiket belum diterbitkan'
+                      : 'No. Tiket ${ticket.ticketNumber}',
                   style: GoogleFonts.poppins(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -539,8 +566,7 @@ class ETicketViewPage extends StatelessWidget {
           label,
           style: GoogleFonts.poppins(
             fontSize: 11,
-            color: Colors.grey.shade500,
-          ),
+            color: Colors.grey.shade500),
         ),
         const SizedBox(height: 2),
         Text(
@@ -575,7 +601,8 @@ class ETicketViewPage extends StatelessWidget {
                   (_) => Container(
                     width: dashWidth,
                     height: 1.5,
-                    margin: const EdgeInsets.symmetric(horizontal: dashSpace / 2),
+                    margin: const EdgeInsets.symmetric(horizontal: dashSpace / 2,
+                    ),
                     color: Colors.grey.shade300,
                   ),
                 ),
@@ -610,70 +637,4 @@ class ETicketViewPage extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Custom painter untuk menggambar QR Code prosedural tajam tanpa third-party library
-class _ProceduralQRPainter extends CustomPainter {
-  _ProceduralQRPainter({required this.seed});
-  final String seed;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = const Color(0xFF1F1F1F)
-      ..style = PaintingStyle.fill;
-
-    const int modules = 21; // Standar QR Version 1 (21 x 21)
-    final double moduleSize = size.width / modules;
-
-    void drawSquare(int col, int row) {
-      canvas.drawRect(
-        Rect.fromLTWH(col * moduleSize, row * moduleSize, moduleSize, moduleSize),
-        paint,
-      );
-    }
-
-    void drawFinderPattern(int startX, int startY) {
-      // Kotak luar 7x7
-      for (int x = 0; x < 7; x++) {
-        for (int y = 0; y < 7; y++) {
-          if (x == 0 || x == 6 || y == 0 || y == 6 || (x >= 2 && x <= 4 && y >= 2 && y <= 4)) {
-            drawSquare(startX + x, startY + y);
-          }
-        }
-      }
-    }
-
-    // Tiga Finder Pattern di sudut
-    drawFinderPattern(0, 0); // Kiri atas
-    drawFinderPattern(modules - 7, 0); // Kanan atas
-    drawFinderPattern(0, modules - 7); // Kiri bawah
-
-    // Timing patterns
-    for (int i = 8; i < modules - 8; i += 2) {
-      drawSquare(i, 6);
-      drawSquare(6, i);
-    }
-
-    // Data matrix pseudo-random stabil berdasarkan seed id tiket
-    final int baseSeed = seed.hashCode.abs();
-    for (int x = 0; x < modules; x++) {
-      for (int y = 0; y < modules; y++) {
-        // Lewati area finder patterns
-        final inTopLeft = x < 8 && y < 8;
-        final inTopRight = x >= modules - 8 && y < 8;
-        final inBottomLeft = x < 8 && y >= modules - 8;
-        if (inTopLeft || inTopRight || inBottomLeft) continue;
-
-        // Formula hash stabil
-        final val = (x * 37 + y * 17 + baseSeed) % 100;
-        if (val < 45) {
-          drawSquare(x, y);
-        }
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_ProceduralQRPainter oldDelegate) => oldDelegate.seed != seed;
 }

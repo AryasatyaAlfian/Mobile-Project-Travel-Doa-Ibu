@@ -9,12 +9,14 @@ import 'package:mobile_project_doa_ibu/core/api_client.dart';
 import 'package:mobile_project_doa_ibu/models/models.dart';
 import 'package:mobile_project_doa_ibu/services/travel_api.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_account_info_page.dart';
-import 'package:mobile_project_doa_ibu/ui/payment_methods_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_bank_transfer_qris_page.dart';
+import 'package:mobile_project_doa_ibu/ui/profile_card_payment_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_change_password_page.dart';
+import 'package:mobile_project_doa_ibu/ui/profile_digital_payment_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_language_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_logout_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_page.dart';
+import 'package:mobile_project_doa_ibu/ui/profile_paypal_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_security_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_settings_page.dart';
 import 'package:mobile_project_doa_ibu/ui/widgets/skeleton_view.dart';
@@ -23,38 +25,38 @@ void main() {
   late TravelApi api;
   String? lastPutPath;
   Map<String, dynamic>? lastPutBody;
+  Map<String, dynamic> paymentInfoResponse = {};
 
   setUp(() {
     lastPutPath = null;
     lastPutBody = null;
+    paymentInfoResponse = {
+      'manual_payment_available': true,
+      'online_payment_available': true,
+      'bank_accounts': [
+        {
+          'bank': 'BCA',
+          'account_number': '9876543210',
+          'account_holder': 'PT Travel Doa Ibu',
+        },
+      ],
+      'instructions': 'Cantumkan kode pesanan pada berita transfer.',
+    };
     api = TravelApi(
       ApiClient(
         baseUrl: 'http://test.local/api',
         httpClient: MockClient((request) async {
+          if (request.method == 'GET' &&
+              request.url.path.endsWith('/payment-info')) {
+            return http.Response(
+              jsonEncode({'data': paymentInfoResponse}),
+              200,
+            );
+          }
           if (request.method == 'PUT' && request.url.path.contains('/me/password')) {
             lastPutPath = request.url.path;
             lastPutBody = jsonDecode(request.body) as Map<String, dynamic>;
-            return http.Response('{"message": "Password berhasil diubah."}', 200);
-          }
-          if (request.method == 'GET' && request.url.path.endsWith('/payment-info')) {
-            return http.Response(
-              jsonEncode({
-                'data': {
-                  'manual_payment_available': true,
-                  'bank_accounts': [
-                    {'bank': 'BCA', 'account_number': '001234567890', 'account_holder': 'PT Doa Ibu Wisata Mandiri'},
-                  ],
-                  'qris': {'image_url': 'https://cdn.example.test/qris.png'},
-                  'instructions': 'Transfer sesuai total tagihan.',
-                  'accepted_methods': ['bank_transfer', 'qris'],
-                  'down_payment': {'amount_per_person': 5000000},
-                  'installment': {'available': false, 'note': null},
-                  'online_payment_available': true,
-                  'midtrans': {'client_key': 'Mid-client-UJI', 'is_production': false, 'snap_js_url': 'https://app.sandbox.midtrans.com/snap/snap.js'},
-                },
-              }),
-              200,
-              headers: {'content-type': 'application/json'},
+            return http.Response('{"message": "Password berhasil diubah."}', 200,
             );
           }
           if (request.method == 'GET' && request.url.path.contains('/me/profile')) {
@@ -65,8 +67,7 @@ void main() {
                 'phone': '081299998888',
                 'profile': {
                   'gender': 'L',
-                  'birth_date': '1995-05-20',
-                },
+                  'birth_date': '1995-05-20'},
               }),
               200,
             );
@@ -92,8 +93,7 @@ void main() {
 
   Widget buildTestableWidget(Widget child) {
     return MaterialApp(
-      home: child,
-    );
+      home: child);
   }
 
   group('ProfilePage Widget Tests', () {
@@ -102,9 +102,7 @@ void main() {
         buildTestableWidget(
           ProfilePage(
             api: api,
-            onLogout: () {},
-          ),
-        ),
+            onLogout: () {})),
       );
       await tester.pump();
 
@@ -118,28 +116,29 @@ void main() {
       expect(find.text('Informasi Akun'), findsOneWidget);
       expect(find.text('Pengaturan'), findsOneWidget);
       expect(find.text('Keamanan Akun'), findsOneWidget);
-      expect(find.text('Metode Pembayaran'), findsOneWidget);
+      expect(find.text('Digital Payment'), findsOneWidget);
       expect(find.text('Keluar'), findsOneWidget);
-    });
+    },
+    );
 
-    testWidgets('membuka halaman Metode Pembayaran saat menu ditekan', (tester) async {
+    testWidgets('membuka halaman Digital Payment saat menu ditekan', (tester,
+    ) async {
       await tester.pumpWidget(
         buildTestableWidget(
           ProfilePage(
             api: api,
-            onLogout: () {},
-          ),
-        ),
+            onLogout: () {})),
       );
       await tester.pump();
 
-      await tester.tap(find.text('Metode Pembayaran'));
+      await tester.tap(find.text('Digital Payment'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(PaymentMethodsPage), findsOneWidget);
-      expect(find.text('Pilih Metode Pembayaran'), findsOneWidget);
-      expect(find.text('Bayar Online'), findsOneWidget);
+      expect(find.byType(ProfileDigitalPaymentPage), findsOneWidget);
+      expect(find.text('Informasi Pembayaran'), findsOneWidget);
       expect(find.text('Transfer Bank / QRIS'), findsOneWidget);
+      expect(find.text('Kartu Kredit/Debit'), findsNothing);
+      expect(find.text('Paypal'), findsNothing);
     });
 
     testWidgets('menampilkan halaman konfirmasi ProfileLogoutPage saat tombol Keluar ditekan', (tester) async {
@@ -168,16 +167,15 @@ void main() {
       await tester.tap(find.text('Batal'));
       await tester.pumpAndSettle();
       expect(loggedOut, isFalse);
-    });
+    },
+    );
 
     testWidgets('navigasi halus dengan Hero avatar saat menekan Edit membuka ProfileAccountInfoPage', (tester) async {
       await tester.pumpWidget(
         buildTestableWidget(
           ProfilePage(
             api: api,
-            onLogout: () {},
-          ),
-        ),
+            onLogout: () {})),
       );
       await tester.pump();
 
@@ -187,16 +185,16 @@ void main() {
 
       expect(find.byType(ProfileAccountInfoPage), findsOneWidget);
       expect(find.text('Informasi Akun'), findsOneWidget);
-    });
+    },
+    );
 
-    testWidgets('navigasi halus saat menekan Pengaturan dan Keamanan Akun', (tester) async {
+    testWidgets('navigasi halus saat menekan Pengaturan dan Keamanan Akun', (tester,
+    ) async {
       await tester.pumpWidget(
         buildTestableWidget(
           ProfilePage(
             api: api,
-            onLogout: () {},
-          ),
-        ),
+            onLogout: () {})),
       );
       await tester.pump();
 
@@ -217,13 +215,12 @@ void main() {
   });
 
   group('ProfileAccountInfoPage Widget Tests', () {
-    testWidgets('menampilkan data pribadi terintegrasi dengan backend', (tester) async {
+    testWidgets('menampilkan data pribadi terintegrasi dengan backend', (tester,
+    ) async {
       await tester.pumpWidget(
         buildTestableWidget(
           ProfileAccountInfoPage(
-            api: api,
-          ),
-        ),
+            api: api)),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -238,17 +235,17 @@ void main() {
       expect(find.text('20 Mei 1995'), findsOneWidget);
     });
 
-    testWidgets('menampilkan skeleton view saat profil sedang memuat', (tester) async {
+    testWidgets('menampilkan skeleton view saat profil sedang memuat', (tester,
+    ) async {
       final completer = Completer<http.Response>();
       final mockClient = MockClient((request) => completer.future);
-      final testApi = TravelApi(ApiClient(baseUrl: 'http://test.local/api', httpClient: mockClient));
+      final testApi = TravelApi(ApiClient(baseUrl: 'http://test.local/api', httpClient: mockClient),
+      );
 
       await tester.pumpWidget(
         buildTestableWidget(
           ProfileAccountInfoPage(
-            api: testApi,
-          ),
-        ),
+            api: testApi)),
       );
       await tester.pump();
 
@@ -267,9 +264,7 @@ void main() {
       await tester.pumpWidget(
         buildTestableWidget(
           ProfileChangePasswordPage(
-            api: api,
-          ),
-        ),
+            api: api)),
       );
       await tester.pump();
 
@@ -302,18 +297,19 @@ void main() {
 
       // 4. Verifikasi Tampilan Berhasil (media_1793591703722_e8774b9d.png)
       expect(find.text('Berhasil'), findsOneWidget);
-      expect(find.text('Kata sandi Anda telah berhasil\ndiubah.'), findsOneWidget);
+      expect(find.text('Kata sandi Anda telah berhasil\ndiubah.'), findsOneWidget,
+        );
       expect(find.text('Kembali ke Profile'), findsOneWidget);
-    });
+    },
+    );
   });
 
   group('ProfileSettingsPage Widget Tests', () {
-    testWidgets('menampilkan preferensi aplikasi dan bagian lainnya', (tester) async {
+    testWidgets('menampilkan preferensi aplikasi dan bagian lainnya', (tester,
+    ) async {
       await tester.pumpWidget(
         buildTestableWidget(
-          const ProfileSettingsPage(),
-        ),
-      );
+          const ProfileSettingsPage()));
       await tester.pump();
 
       expect(find.text('Pengaturan'), findsOneWidget);
@@ -334,8 +330,7 @@ void main() {
     testWidgets('menampilkan opsi keamanan dan toggle 2FA', (tester) async {
       await tester.pumpWidget(
         buildTestableWidget(
-          ProfileSecurityPage(api: api),
-        ),
+          ProfileSecurityPage(api: api)),
       );
       await tester.pump();
 
@@ -347,12 +342,11 @@ void main() {
   });
 
   group('ProfileLanguagePage Widget Tests', () {
-    testWidgets('menampilkan daftar bahasa dan ornamen bendera', (tester) async {
+    testWidgets('menampilkan daftar bahasa dan ornamen bendera', (tester,
+    ) async {
       await tester.pumpWidget(
         buildTestableWidget(
-          const ProfileLanguagePage(),
-        ),
-      );
+          const ProfileLanguagePage()));
       await tester.pump();
 
       expect(find.text('Bahasa Aplikasi'), findsOneWidget);
@@ -363,25 +357,92 @@ void main() {
   });
 
   group('ProfileBankTransferQrisPage Widget Tests', () {
-    testWidgets('menampilkan rekening resmi dari server (string apa adanya)', (tester) async {
+    testWidgets('menampilkan rekening dan instruksi yang dikirim backend', (tester,
+    ) async {
       await tester.pumpWidget(
         buildTestableWidget(ProfileBankTransferQrisPage(api: api)),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Transfer Bank / QRIS'), findsOneWidget);
-      expect(find.text('Transfer Bank'), findsOneWidget);
-      expect(find.text('QRIS'), findsOneWidget);
-      expect(find.text('Pilih Bank'), findsOneWidget);
-      expect(find.text('BCA'), findsWidgets);
-      expect(find.text('001234567890'), findsOneWidget);
-      // holder tampil di kartu rekening DAN di detail rekening terpilih (2 tempat sah)
-      expect(find.text('PT Doa Ibu Wisata Mandiri'), findsWidgets);
-      expect(find.text('Petunjuk Pembayaran'), findsOneWidget);
+      expect(find.text('Informasi Pembayaran'), findsOneWidget);
+      expect(find.text('Rekening resmi'), findsOneWidget);
+      expect(find.text('BCA'), findsOneWidget);
+      expect(find.text('9876543210\nPT Travel Doa Ibu'), findsOneWidget);
+      expect(find.text('Cantumkan kode pesanan pada berita transfer.'), findsOneWidget,
+      );
+      expect(find.text('Saya Sudah Transfer'), findsNothing);
     });
+
+    testWidgets(
+      'menjelaskan dengan jelas jika backend belum mengonfigurasi pembayaran', (tester) async {
+        paymentInfoResponse = {
+          'manual_payment_available': false,
+          'online_payment_available': false,
+        };
+        await tester.pumpWidget(
+        buildTestableWidget(ProfileBankTransferQrisPage(api: api)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Metode pembayaran belum dikonfigurasi admin.'), findsOneWidget,
+        );
+      expect(find.text('Saya Sudah Transfer'), findsNothing);
+    },
+    );
   });
 
-  group('ProfileLogoutPage Tests', () {
+  group('ProfilePaymentMethodsPage & Detail Kartu Tests', () {
+    testWidgets('menampilkan metode pembayaran kartu dan navigasi ke Detail Kartu', (tester) async {
+      await tester.pumpWidget(
+        buildTestableWidget(
+          const ProfilePaymentMethodsPage()),
+      );
+      await tester.pump();
+
+      expect(find.text('Pilih Metode Pembayaran'), findsOneWidget);
+      expect(find.text('Visa Card'), findsWidgets);
+      expect(find.text('4000 1234 5678 9012'), findsOneWidget);
+      expect(find.text('Tambah Kartu Baru'), findsOneWidget);
+
+      // Buka detail kartu
+      await tester.ensureVisible(find.text('Lanjutkan Pembayaran'));
+      await tester.tap(find.text('Lanjutkan Pembayaran'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ProfileCardDetailPage), findsOneWidget);
+      expect(find.text('Detail Kartu'), findsOneWidget);
+      expect(find.text('Nama Pemilik'), findsOneWidget);
+      expect(find.text('Hapus Kartu'), findsOneWidget);
+      expect(find.text('Edit Kartu'), findsOneWidget);
+    },
+    );
+  });
+
+  group('ProfilePaypalPage & ProfileLogoutPage Tests', () {
+    testWidgets('menampilkan halaman PayPal dan beralih ke sukses', (tester,
+    ) async {
+      await tester.pumpWidget(
+        buildTestableWidget(
+          const ProfilePaypalPage()));
+      await tester.pump();
+
+      expect(find.text('PayPal'), findsOneWidget);
+      expect(find.text('Hubungkan Akun PayPal'), findsNWidgets(2),
+      ); // judul & tombol
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Hubungkan Akun PayPal'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ProfilePaypalSuccessPage), findsOneWidget);
+      expect(find.text('PayPal Terhubung'), findsOneWidget);
+      expect(find.text('Akun PayPal Berhasil\nTerhubung'), findsOneWidget);
+      expect(find.text('Kembali ke Digital Payment'), findsOneWidget);
+
+      await tester.tap(find.text('Kembali ke Digital Payment'));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('ProfileLogoutPage memproses logout saat tombol Keluar ditekan', (tester) async {
       bool logoutCalled = false;
       await tester.pumpWidget(
@@ -401,6 +462,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(logoutCalled, isTrue);
-    });
+    },
+    );
   });
 }
