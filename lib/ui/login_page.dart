@@ -145,9 +145,8 @@ class _LoginPageState extends State<LoginPage> {
           .authenticateIdToken();
       if (!mounted) return;
       if (idToken == null) {
-        // Jemaah menutup pemilih akun Google: batalkan diam-diam seperti
-        // RegisterPage. Kegagalan konfigurasi OAuth datang sebagai
-        // GoogleAuthException, bukan sebagai token null.
+        // Dibatalkan pengguna ATAU ditolak Google setelah akun dipilih (SHA-1/package belum terdaftar).
+        _showError(GoogleSignInAuthService.cancelledMessage);
         return;
       }
       final user = await widget.api.loginWithGoogle(idToken);

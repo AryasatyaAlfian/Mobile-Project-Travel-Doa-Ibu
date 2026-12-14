@@ -151,7 +151,7 @@ void main() {
     final label = registration ? 'registration' : 'login';
 
     testWidgets(
-      '$label cancellation leaves the form ready without backend calls or error',
+      '$label cancellation explains itself and leaves the form ready without backend calls',
       (tester) async {
         final google = TestGoogleAuth();
         var requests = 0;
@@ -171,9 +171,11 @@ void main() {
         );
         await tester.tap(find.text('Google'));
         google.result.complete(null);
-        await tester.pumpAndSettle();
+        await tester.pump();
+        // Tidak boleh diam: pengguna diberi tahu (dibatalkan ATAU ditolak Google).
+        expect(find.text(GoogleSignInAuthService.cancelledMessage), findsOneWidget);
+        await tester.pumpAndSettle(const Duration(seconds: 10));
         expect(requests, 0);
-        expect(find.byType(SnackBar), findsNothing);
         expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(find.text('Google'), findsOneWidget);
         expect(
