@@ -7,7 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/api_client.dart';
 import '../../models/payment_models.dart';
-import '../../models/ticket_order.dart';
+import '../../models/ticket_order.dart' hide formatRupiah;
 import '../../services/travel_api.dart';
 import 'payment_manual_core.dart';
 
