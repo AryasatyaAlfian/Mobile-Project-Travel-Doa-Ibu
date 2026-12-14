@@ -123,7 +123,7 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
             userName: TravelApi.currentUser?.name,
             onViewPackages: widget.onExplorePackages,
           ),
-            icon: const Icon(Icons.support_agent, size: 20),
+            icon: Image.asset('assets/images/mascot_floating.png', height: 34, width: 34),
             label: const Text('Tanya Asisten'),
           ),
         ),

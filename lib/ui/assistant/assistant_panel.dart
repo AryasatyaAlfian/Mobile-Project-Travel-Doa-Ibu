@@ -205,10 +205,12 @@ class _AssistantPanelState extends State<AssistantPanel> {
     final canEscalate = _controller.reply?.canEscalate == true ||
         _controller.state == AssistantChatState.unavailable;
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: const Color(0xFFFFF8EC),
       resizeToAvoidBottomInset: true,
-      body: SafeArea(
-        child: Column(
+      body: Stack(
+        children: [
+          SafeArea(
+            child: Column(
           children: [
             _header(),
             const Divider(height: 1),
@@ -229,7 +231,16 @@ class _AssistantPanelState extends State<AssistantPanel> {
             if (canEscalate) _whatsAppBar(),
             _composer(),
           ],
-        ),
+            ),
+          ),
+          Positioned(
+            right: 12,
+            bottom: 110,
+            child: IgnorePointer(
+              child: Image.asset('assets/images/mascot_floating.png', height: 96),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -288,6 +299,9 @@ class _AssistantPanelState extends State<AssistantPanel> {
         ),
         if (kAssistantSuggestions.isNotEmpty) ...[
           const SizedBox(height: 16),
+          const Text('Pertanyaan yang sering ditanyakan',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF6F7170))),
+          const SizedBox(height: 8),
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
