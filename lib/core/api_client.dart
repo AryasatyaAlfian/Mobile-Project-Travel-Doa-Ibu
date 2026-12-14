@@ -13,6 +13,7 @@ class ApiException implements Exception {
     this.statusCode,
     this.errors = const {},
     this.errorCode,
+    this.data,
     this.retryAfterSeconds,
   });
 
@@ -23,6 +24,9 @@ class ApiException implements Exception {
   /// Kode mesin dari backend (`code`/`error`), bila ada. Dipakai untuk
   /// membedakan penyebab tanpa menebak dari teks pesan.
   final String? errorCode;
+
+  /// Payload `data` dari body error (dipakai 503 asisten yang tetap membawa data).
+  final Map<String, dynamic>? data;
 
   /// Nilai `Retry-After` (detik) bila server mengirimkannya dan bisa dibaca.
   final int? retryAfterSeconds;
@@ -212,6 +216,7 @@ class ApiClient {
       statusCode: response.statusCode,
       errors: errors,
       errorCode: rawCode is String ? rawCode : (rawCode?.toString()),
+      data: body['data'] is Map ? Map<String, dynamic>.from(body['data'] as Map) : null,
       retryAfterSeconds: retryHeader == null ? null : int.tryParse(retryHeader.trim()),
     );
   }

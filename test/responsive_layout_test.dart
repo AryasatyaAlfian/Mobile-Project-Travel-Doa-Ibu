@@ -15,7 +15,6 @@ import 'package:mobile_project_doa_ibu/ui/forgot_password_page.dart';
 import 'package:mobile_project_doa_ibu/ui/muthawwif_guard_page.dart';
 import 'package:mobile_project_doa_ibu/ui/package_detail_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_account_info_page.dart';
-import 'package:mobile_project_doa_ibu/ui/payment_methods_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_bank_transfer_qris_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_change_password_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_language_page.dart';
@@ -270,7 +269,6 @@ void main() {
       'Pengaturan': () => const ProfileSettingsPage(),
       'Bahasa': () => const ProfileLanguagePage(),
       'Keluar': () => const ProfileLogoutPage(),
-      'Metode pembayaran': () => PaymentMethodsPage(api: fakeApi()),
       'Transfer bank/QRIS': () => ProfileBankTransferQrisPage(api: fakeApi()),
       'Tiket': () => const TicketPage(),
     };
