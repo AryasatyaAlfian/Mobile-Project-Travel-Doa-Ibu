@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/api_client.dart';
 import '../../models/assistant_models.dart';
 import '../../models/models.dart';
 import '../../models/muthawwif_contact_info.dart';
@@ -149,11 +150,15 @@ class _AssistantPanelState extends State<AssistantPanel>
           tone: AssistantStatus.unavailable,
         ));
       } else if (reply != null) {
+        // `answered` tanpa teks bukan jawaban resmi (lihat `hasAnswer`): jangan
+        // biarkan bubble kosong, tampilkan sebagai layanan tidak tersedia.
+        final tone = reply.status == AssistantStatus.answered
+            ? AssistantStatus.unavailable
+            : reply.status;
+        final message = reply.message?.trim() ?? '';
         _messages.add(_ChatMessage.assistant(
-          reply.message?.trim().isNotEmpty == true
-              ? reply.message!.trim()
-              : _statusText(reply.status),
-          tone: reply.status,
+          message.isEmpty ? _statusText(tone) : message,
+          tone: tone,
         ));
       }
     });
@@ -224,6 +229,16 @@ class _AssistantPanelState extends State<AssistantPanel>
     MuthawwifContactInfo? info;
     try {
       info = await service.fetch();
+    } on ApiException catch (e) {
+      if (e.statusCode == 401 || e.statusCode == 403) {
+        // Pesan server tidak pernah ditampilkan; cukup alasan yang aman.
+        if (!mounted) return;
+        setState(() => _contactNote = e.statusCode == 401
+            ? 'Sesi Anda berakhir. Silakan masuk kembali.'
+            : 'Akun ini tidak memiliki akses ke kontak muthawwif.');
+        return;
+      }
+      info = null;
     } catch (_) {
       info = null;
     }
@@ -244,8 +259,9 @@ class _AssistantPanelState extends State<AssistantPanel>
         : 'WhatsApp tidak bisa dibuka di perangkat ini.');
   }
 
-  // Hanya status yang dikenali + escalation dari backend. Jangan fallback ke
-  // state UI: itu memunculkan WhatsApp untuk payload cacat/HTTP error.
+  /// Eskalasi WhatsApp hanya dari kontrak respons (`canEscalate`), bukan dari
+  /// state UI: `answered` tanpa teks dan status tak dikenal sama-sama berakhir
+  /// di state `unavailable`, dan keduanya TIDAK boleh menawarkan WhatsApp.
   bool get _canEscalate => _controller.reply?.canEscalate == true;
 
   List<String> get _followUps {
@@ -1081,8 +1097,10 @@ class _PackageCardView extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 3),
+                    // Kartu adalah CTA katalog: labelnya sama dengan CTA di
+                    // bubble supaya aksi "lihat paket" konsisten (S4).
                     const Text(
-                      'Lihat detail paket',
+                      AssistantTokens.packageCta,
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
