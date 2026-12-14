@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/api_client.dart';
 import '../../models/assistant_models.dart';
 import '../../models/models.dart';
 import '../../models/muthawwif_contact_info.dart';
@@ -93,6 +94,9 @@ class _AssistantPanelState extends State<AssistantPanel> {
     final text = (preset ?? _input.text).trim();
     if (text.isEmpty || _controller.isBusy) return;
     _input.clear();
+    // Pertanyaan baru membatalkan pemuatan kartu dari jawaban sebelumnya,
+    // supaya kartu lama tidak muncul setelah bubble yang lebih baru.
+    _cardSeq++;
     setState(() {
       _messages.add(_Bubble.user(text));
       _contactNote = null;
@@ -110,16 +114,30 @@ class _AssistantPanelState extends State<AssistantPanel> {
           tone: AssistantStatus.unavailable,
         ));
       } else if (reply != null) {
+        final tone = _fallbackTone(reply);
+        final fallback = _statusText(tone);
         _messages.add(_Bubble.assistant(
           reply.message?.trim().isNotEmpty == true
               ? reply.message!.trim()
-              : _statusText(reply.status),
-          tone: reply.status,
+              : fallback.isNotEmpty
+                  ? fallback
+                  : 'Jawaban belum diterima. Coba lagi.',
+          tone: tone,
         ));
       }
     });
     _scrollDown();
     if (reply != null && reply.hasAnswer) await _loadCards(reply);
+  }
+
+  /// `answered` tanpa teks jawaban adalah payload cacat: tampilkan sebagai
+  /// tidak tersedia, bukan bubble kosong dan bukan eskalasi.
+  AssistantStatus _fallbackTone(AssistantReply reply) {
+    if (_controller.state == AssistantChatState.unavailable &&
+        !reply.hasAnswer) {
+      return AssistantStatus.unavailable;
+    }
+    return reply.status;
   }
 
   /// Kartu paket hanya dari katalog resmi: sumber `package-<id>` dipetakan ke
@@ -129,7 +147,9 @@ class _AssistantPanelState extends State<AssistantPanel> {
     for (final s in reply.sources) {
       if (!s.isPackage) continue;
       final m = RegExp(r'^package-(\d+)$').firstMatch((s.id ?? '').trim());
-      if (m != null) ids.add(int.parse(m.group(1)!));
+      if (m == null) continue;
+      final id = int.tryParse(m.group(1)!);
+      if (id != null) ids.add(id);
     }
     if (ids.isEmpty) return;
     final seq = ++_cardSeq;
@@ -180,6 +200,12 @@ class _AssistantPanelState extends State<AssistantPanel> {
     MuthawwifContactInfo? info;
     try {
       info = await service.fetch();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _contactNote = e.statusCode == 401
+          ? 'Sesi Anda berakhir. Silakan masuk kembali.'
+          : 'Kontak muthawwif belum bisa dimuat. Periksa koneksi lalu coba lagi.');
+      return;
     } catch (_) {
       info = null;
     }
@@ -202,8 +228,10 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final canEscalate = _controller.reply?.canEscalate == true ||
-        _controller.state == AssistantChatState.unavailable;
+    // Eskalasi HANYA saat backend menyatakan status yang sah untuk itu
+    // (unknown/out_of_scope/unavailable) dan meminta escalation:true.
+    // Bukan karena error HTTP, timeout, status tak dikenal, atau jawaban kosong.
+    final canEscalate = _controller.reply?.canEscalate == true;
     return Scaffold(
       backgroundColor: const Color(0xFFFFF8EC),
       resizeToAvoidBottomInset: true,

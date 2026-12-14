@@ -163,11 +163,24 @@ class ApiClient {
       throw ApiException('Tidak dapat terhubung ke server ($_baseUrl).');
     }
 
-    final dynamic decoded = response.body.isEmpty ? <String, dynamic>{} : jsonDecode(response.body);
+    final dynamic decoded;
+    try {
+      decoded = response.body.isEmpty ? <String, dynamic>{} : jsonDecode(response.body);
+    } on FormatException {
+      // Proxy/gateway bisa membalas HTML (mis. 502/503/504), bukan JSON.
+      // Untuk respons error, jangan biarkan kegagalan parse menutupi kode
+      // status; untuk respons sukses, body rusak tetap harus terlihat.
+      if (response.statusCode >= 200 && response.statusCode < 300) rethrow;
+      return _throwApiError(response, <String, dynamic>{});
+    }
     final body = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{'data': decoded};
 
     if (response.statusCode >= 200 && response.statusCode < 300) return body;
 
+    return _throwApiError(response, body);
+  }
+
+  Never _throwApiError(http.Response response, Map<String, dynamic> body) {
     final errors = <String, List<String>>{};
     if (body['errors'] is Map) {
       (body['errors'] as Map).forEach((key, value) {

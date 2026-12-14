@@ -72,6 +72,31 @@ void main() {
     await tester.tap(find.byTooltip('Kirim'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Layanan sibuk'), findsOneWidget);
+    expect(find.textContaining('Hubungi Muthawwif'), findsOneWidget);
+  });
+
+  testWidgets('escalation objek kontak dari backend menampilkan WhatsApp',
+      (tester) async {
+    final api = _api((_) async => _json({
+          'data': {
+            'status': 'unknown',
+            'message': 'Silakan hubungi muthawwif.',
+            'escalation': {
+              'available': true,
+              'muthawwif': {'name': 'Ust. Ahmad'},
+              'whatsapp': {'url': 'https://wa.me/6281234567890'},
+              'group_whatsapp_url': null,
+            },
+          }
+        }));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AssistantPanel(api: api, onViewPackages: () {})),
+    ));
+    await tester.enterText(find.byType(TextField), 'Hotel?');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Hubungi Muthawwif'), findsOneWidget);
   });
 
   testWidgets('kontak kosong menampilkan alasan jujur tanpa nomor', (tester) async {
@@ -197,5 +222,207 @@ void main() {
     await tester.tap(find.byTooltip('Kirim'));
     await tester.pumpAndSettle();
     expect(packagesCalled, isFalse);
+  });
+
+  testWidgets('sumber campuran hanya memakai sumber package untuk kartu', (tester) async {
+    final api = _api((req) async {
+      if (req.url.path.contains('/packages')) {
+        return _json({
+          'data': [
+            {
+              'id': 3,
+              'name': 'Paket Tiga',
+              'slug': 'paket-tiga',
+              'formatted_price': 'Rp 30.000.000',
+              'duration': '9 Hari',
+            }
+          ],
+          'meta': {'current_page': 1, 'last_page': 1}
+        });
+      }
+      return _json({
+        'data': {
+          'status': 'answered',
+          'answer': 'Berikut informasi dan paketnya.',
+          'sources': [
+            {'id': 'faq-1', 'type': 'faq', 'title': 'FAQ Manasik'},
+            {'id': 'package-3', 'type': 'package', 'title': 'Paket Umrah'},
+            {'id': 'manasik-1', 'type': 'manasik', 'title': 'Panduan'},
+          ],
+        }
+      });
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AssistantPanel(api: api, onViewPackages: () {})),
+    ));
+    await tester.enterText(find.byType(TextField), 'Paket?');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(find.text('Paket Tiga'), findsOneWidget);
+    expect(find.text('FAQ Manasik'), findsNothing);
+    expect(find.text('Panduan'), findsNothing);
+    expect(find.text('Lihat Paket Umrah'), findsNWidgets(2)); // kartu + CTA
+  });
+
+  testWidgets('id package duplikat/dobel hanya menghasilkan satu kartu per paket',
+      (tester) async {
+    final api = _api((req) async {
+      if (req.url.path.contains('/packages')) {
+        return _json({
+          'data': [
+            {'id': 3, 'name': 'Paket Tiga', 'slug': 'p3', 'formatted_price': 'Rp 1'},
+            {'id': 5, 'name': 'Paket Lima', 'slug': 'p5', 'formatted_price': 'Rp 2'},
+            {'id': 7, 'name': 'Paket Tujuh', 'slug': 'p7', 'formatted_price': 'Rp 3'},
+          ],
+          'meta': {'current_page': 1, 'last_page': 1}
+        });
+      }
+      return _json({
+        'data': {
+          'status': 'answered',
+          'answer': 'Ada dua paket.',
+          'sources': [
+            {'id': 'package-3', 'type': 'package', 'title': 'Paket Umrah'},
+            {'id': 'package-3', 'type': 'package', 'title': 'Paket Umrah'},
+            {'id': 'package-5', 'type': 'package', 'title': 'Paket Umrah'},
+            {'id': 'package-999', 'type': 'package', 'title': 'Paket Umrah'},
+          ],
+        }
+      });
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AssistantPanel(api: api, onViewPackages: () {})),
+    ));
+    await tester.enterText(find.byType(TextField), 'Paket?');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(find.text('Paket Tiga'), findsOneWidget);
+    expect(find.text('Paket Lima'), findsOneWidget);
+    expect(find.text('Paket Tujuh'), findsNothing);
+  });
+
+  testWidgets('katalog gagal: jawaban tetap, tanpa kartu, CTA tetap ada', (tester) async {
+    final api = _api((req) async {
+      if (req.url.path.contains('/packages')) {
+        return _json({'message': 'Server error'}, 500);
+      }
+      return _json({
+        'data': {
+          'status': 'answered',
+          'answer': 'Paket tersedia di katalog.',
+          'sources': [
+            {'id': 'package-3', 'type': 'package', 'title': 'Paket Umrah'}
+          ],
+        }
+      });
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AssistantPanel(api: api, onViewPackages: () {})),
+    ));
+    await tester.enterText(find.byType(TextField), 'Paket?');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('katalog'), findsOneWidget);
+    expect(find.text('Paket Tiga'), findsNothing);
+    expect(find.text('Lihat Paket Umrah'), findsOneWidget); // hanya CTA
+  });
+
+  testWidgets('unknown dengan sumber package tidak menampilkan CTA paket',
+      (tester) async {
+    final api = _api((_) async => _json({
+          'data': {
+            'status': 'unknown',
+            'message': 'Belum ada informasi.',
+            'escalation': true,
+            'sources': [
+              {'id': 'package-3', 'type': 'package', 'title': 'Paket Umrah'}
+            ],
+          }
+        }));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AssistantPanel(api: api, onViewPackages: () {})),
+    ));
+    await tester.enterText(find.byType(TextField), 'Paket?');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(find.text('Lihat Paket Umrah'), findsNothing);
+    expect(find.textContaining('Hubungi Muthawwif'), findsOneWidget);
+  });
+
+  testWidgets('401 tidak menampilkan eskalasi WhatsApp', (tester) async {
+    final api = _api((_) async => _json({'message': 'Unauthenticated.'}, 401));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AssistantPanel(api: api, onViewPackages: () {})),
+    ));
+    await tester.enterText(find.byType(TextField), 'Halo');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Sesi Anda berakhir'), findsOneWidget);
+    expect(find.textContaining('Hubungi Muthawwif'), findsNothing);
+  });
+
+  testWidgets('answered tanpa teks jawaban tidak dianggap eskalasi', (tester) async {
+    final api = _api((_) async => _json({
+          'data': {
+            'status': 'answered',
+            'answer': '   ',
+            'escalation': true,
+          }
+        }));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AssistantPanel(api: api, onViewPackages: () {})),
+    ));
+    await tester.enterText(find.byType(TextField), 'Halo');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('tidak tersedia'), findsOneWidget);
+    expect(find.textContaining('Hubungi Muthawwif'), findsNothing);
+  });
+
+  testWidgets('status tak dikenal + escalation true tidak membuka WhatsApp',
+      (tester) async {
+    final api = _api((_) async => _json({
+          'data': {
+            'status': 'answered_v2',
+            'answer': 'Teks baru.',
+            'escalation': true,
+          }
+        }));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AssistantPanel(api: api, onViewPackages: () {})),
+    ));
+    await tester.enterText(find.byType(TextField), 'Halo');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Hubungi Muthawwif'), findsNothing);
+  });
+
+  testWidgets('kontak 401 menampilkan sesi berakhir saat tombol WhatsApp ditekan',
+      (tester) async {
+    final api = _api((req) async {
+      if (req.url.path.contains('muthawwif/contact')) {
+        return _json({'message': 'Unauthenticated.'}, 401);
+      }
+      return _json({
+        'data': {'status': 'unknown', 'message': 'Tidak ada info.', 'escalation': true}
+      });
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AssistantPanel(api: api, onViewPackages: () {})),
+    ));
+    await tester.enterText(find.byType(TextField), 'Tanya');
+    await tester.pump();
+    await tester.tap(find.byTooltip('Kirim'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Hubungi Muthawwif'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Sesi Anda berakhir'), findsOneWidget);
   });
 }
