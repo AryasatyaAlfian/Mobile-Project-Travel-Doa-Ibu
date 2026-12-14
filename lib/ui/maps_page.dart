@@ -8,8 +8,13 @@ import '../services/travel_api.dart';
 import '../services/location_tracking_service.dart';
 import 'maps_my_location_sheet.dart';
 import 'maps_track_muthawwif_view.dart';
+import 'sos/sos_pages.dart';
 import 'widgets/maps_canvas_view.dart';
 import 'widgets/tracker_freshness.dart';
+
+/// Keadaan pengiriman SOS dari perangkat ke server. Banner tidak boleh
+/// mengatakan "terkirim" sebelum server benar-benar mengonfirmasi.
+enum SosDeliveryPhase { sending, sent, failed }
 
 /// Label penugasan jemaah yang jujur membedakan tiga keadaan:
 /// tidak punya grup, punya grup tetapi belum ada muthawwif, dan lengkap.
@@ -95,6 +100,8 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
   Timer? _sosTimer;
   int _sosDurationSeconds = 0;
   bool _sosSending = false;
+  SosDeliveryPhase? _sosDeliveryPhase;
+  double? _deviceAccuracyM;
   bool _isSendingLocation = false;
 
   LocationTrackingState _locationState = LocationTrackingState.idle;
@@ -166,18 +173,81 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) => _resumePendingSos());
   }
 
-  /// Kirim ulang intent SOS yang tertunda dari sesi/restart sebelumnya.
+  /// Tawarkan pengiriman ulang intent SOS dari sesi/restart sebelumnya.
+  ///
+  /// Kebijakan: TIDAK PERNAH mengirim otomatis. Intent yang masih segar
+  /// (< [SosPendingPolicy.defaultMaxResumeAge]) ditampilkan lewat sheet
+  /// konfirmasi; intent basi dibuang tanpa dikirim karena konteks daruratnya
+  /// sudah tidak dapat dipercaya.
   Future<void> _resumePendingSos() async {
     final api = widget.api;
-    if (api == null) return;
+    if (api == null || api.client.token == null) return;
+    // Selaras dengan _triggerSos: bila profil belum termuat tetapi token ada,
+    // intent tetap tersimpan pada userId 0.
+    final userId = TravelApi.currentUser?.id ?? 0;
     final sender = SosSender(api);
-    final outcome = await sender.resumePending(TravelApi.currentUser?.id ?? 0);
-    if (outcome == null || !mounted) return;
-    if (outcome.isSuccess) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('SOS sebelumnya sudah terkirim ke server.')),
+    final pending = sender.pendingFor(userId);
+    if (pending == null) return;
+
+    const policy = SosPendingPolicy();
+    final decision = policy.decide(pending, now: _now());
+    if (!mounted) return;
+    if (decision == SosPendingDecision.stale) {
+      sender.discardPending(userId);
+      _showSosSnack(
+        'SOS lama (${sosIntentAgeLabel(pending, now: _now())}) tidak dikirim '
+        'ulang otomatis. Ketuk SOS bila masih darurat.',
+        background: const Color(0xFFB3261E),
       );
+      return;
     }
+
+    final resume = await confirmResumeSos(context, pending, now: _now());
+    if (!mounted) return;
+    if (resume == false) {
+      sender.discardPending(userId);
+      return;
+    }
+    if (resume != true) return; // ditutup tanpa memilih: biarkan intent
+
+    setState(() => _sosSending = true);
+    final outcome = await sender.resumePending(
+      userId,
+      userConfirmed: true,
+      policy: policy,
+      now: _now(),
+    );
+    if (!mounted) return;
+    setState(() => _sosSending = false);
+    if (outcome == null) return;
+    if (outcome.isSuccess) {
+      _showSosSnack(
+        outcome.status == SosSendStatus.replayed
+            ? 'SOS sebelumnya sudah pernah diterima server.'
+            : 'SOS sebelumnya sudah terkirim ke server. Petugas akan menindaklanjuti.',
+        background: _red,
+      );
+      return;
+    }
+    if (outcome.status == SosSendStatus.expired) {
+      sender.discardPending(userId);
+    }
+    _showSosSnack(
+      outcome.message ?? 'SOS belum terkirim. Coba lagi.',
+      background: const Color(0xFFB3261E),
+    );
+  }
+
+  void _showSosSnack(String message, {required Color background}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message, style: GoogleFonts.poppins()),
+        backgroundColor: background,
+        duration: const Duration(seconds: 4),
+      ),
+    );
   }
 
   @override
@@ -245,6 +315,7 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
       // Kartu dan marker tetap memakai `last_location` dari payload agar
       // UI, marker, dan server menunjuk titik yang sama.
       _deviceLocation = coordinate;
+      _deviceAccuracyM = pos.accuracy > 0 ? pos.accuracy : null;
     });
   }
 
@@ -449,12 +520,17 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
       );
 
   Future<void> _triggerSos() async {
-    final coords = _activeLocation;
+    final deviceFix = _deviceLocation;
+    final coords = deviceFix ?? _trackerLocation;
+    // Saat jatuh ke lokasi tracker (GPS perangkat tidak tersedia), bawa waktu
+    // fix aslinya agar server bisa menandai lokasi usang; jangan mengaku "now".
+    final recordedAt = deviceFix != null ? DateTime.now() : _trackerFixAt;
     if (_sosSending) return;
     setState(() {
       _isSosActive = true;
       _sosDurationSeconds = 0;
       _sosSending = true;
+      _sosDeliveryPhase = SosDeliveryPhase.sending;
     });
 
     _sosTimer?.cancel();
@@ -472,56 +548,34 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
       userId: TravelApi.currentUser?.id ?? 0,
       latitude: coords?.latitude,
       longitude: coords?.longitude,
+      accuracyM: deviceFix != null ? _deviceAccuracyM : null,
+      locationRecordedAt: recordedAt,
       unavailableReason: coords == null ? 'unavailable' : null,
       message: 'Panggilan Darurat Jemaah Lapangan - Mohon Bantuan Mutawwif Segera!',
     );
     if (!outcome.isSuccess) {
       if (!mounted) return;
-      setState(() => _sosSending = false);
-      ScaffoldMessenger.of(context).clearSnackBars();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            outcome.message ?? 'SOS belum terkirim. Coba lagi.',
-            style: GoogleFonts.poppins(),
-          ),
-          backgroundColor: const Color(0xFFB3261E),
-          duration: const Duration(seconds: 4),
-        ),
+      setState(() {
+        _sosSending = false;
+        _sosDeliveryPhase = SosDeliveryPhase.failed;
+      });
+      _showSosSnack(
+        outcome.message ?? 'SOS belum terkirim. Coba lagi.',
+        background: const Color(0xFFB3261E),
       );
       return;
     }
-    try {
-      if (!mounted) return;
-      setState(() => _sosSending = false);
-      ScaffoldMessenger.of(context).clearSnackBars();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            coords == null
-                ? 'SOS terkirim tanpa lokasi. Petugas akan menghubungi Anda.'
-                : 'SOS terkirim ke server. Petugas akan menindaklanjuti.',
-            style: GoogleFonts.poppins(fontWeight: FontWeight.w600),
-          ),
-          backgroundColor: _red,
-          duration: const Duration(seconds: 3),
-        ),
-      );
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _sosSending = false);
-      ScaffoldMessenger.of(context).clearSnackBars();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'SOS belum terkirim ke server. Periksa koneksi lalu coba lagi.',
-            style: GoogleFonts.poppins(),
-          ),
-          backgroundColor: const Color(0xFFB3261E),
-          duration: const Duration(seconds: 4),
-        ),
-      );
-    }
+    if (!mounted) return;
+    setState(() {
+      _sosSending = false;
+      _sosDeliveryPhase = SosDeliveryPhase.sent;
+    });
+    _showSosSnack(
+      coords == null
+          ? 'SOS terkirim tanpa lokasi. Petugas akan menghubungi Anda.'
+          : 'SOS terkirim ke server. Petugas akan menindaklanjuti.',
+      background: _red,
+    );
   }
 
   void _cancelSos() {
@@ -529,6 +583,8 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     setState(() {
       _isSosActive = false;
       _sosDurationSeconds = 0;
+      _sosSending = false;
+      _sosDeliveryPhase = null;
     });
 
     ScaffoldMessenger.of(context).clearSnackBars();
@@ -1086,7 +1142,12 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Menunggu respon mutawwif...',
+                              _sosDeliveryPhase == SosDeliveryPhase.failed
+                                  ? 'Belum terkirim — ketuk SOS untuk mencoba lagi'
+                                  : _sosDeliveryPhase ==
+                                          SosDeliveryPhase.sending
+                                      ? 'Mengirim laporan ke server...'
+                                      : 'Menunggu respon mutawwif...',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: GoogleFonts.poppins(
@@ -1127,8 +1188,29 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     );
   }
 
-  /// Top Banner saat SOS Aktif Sesuai Figma Prototype
+  /// Top Banner saat SOS Aktif Sesuai Figma Prototype.
+  /// Teks mengikuti keadaan pengiriman yang sebenarnya, bukan selalu "terkirim".
   Widget _buildSosTopBanner() {
+    final phase = _sosDeliveryPhase;
+    final failed = phase == SosDeliveryPhase.failed;
+    final sending = phase == SosDeliveryPhase.sending;
+    final tag = failed
+        ? 'BELUM TERKIRIM'
+        : sending
+            ? 'MENGIRIM SOS...'
+            : 'SOS TERKIRIM';
+    final headline = failed
+        ? 'SOS tersimpan di perangkat'
+        : sending
+            ? 'Menghubungi server...'
+            : _activeLocation == null
+                ? 'Laporan darurat diterima server'
+                : 'Lokasi Sudah Dikirimkan ke Mutawwif';
+    final body = failed
+        ? 'Ketuk SOS lagi untuk mengirim ulang laporan yang sama. Jangan tutup aplikasi.'
+        : sending
+            ? 'Tetap tenang. Laporan sedang dikirim ke server.'
+            : 'Tetap tenang dan tunggu di tempat. $_muthawwifName akan segera menghubungi Anda.';
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
@@ -1164,11 +1246,11 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'SOS TERKIRIM',
+                      tag,
                       style: GoogleFonts.poppins(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
-                        color: _muted,
+                        color: failed ? const Color(0xFFB3261E) : _muted,
                         letterSpacing: 0.5,
                       ),
                     ),
@@ -1183,7 +1265,7 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Lokasi Sudah Dikirimkan ke Mutawwif',
+                  headline,
                   style: GoogleFonts.poppins(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
@@ -1192,7 +1274,7 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Tetap tenang dan tunggu di tempat. $_muthawwifName akan segera menghubungi Anda.',
+                  body,
                   style: GoogleFonts.poppins(
                     fontSize: 11,
                     color: _muted,

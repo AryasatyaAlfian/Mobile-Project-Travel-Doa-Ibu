@@ -512,7 +512,12 @@ class TravelApi {
       payload,
       {'Idempotency-Key': idempotencyKey},
     );
-    return (json['data'] ?? json) as Map<String, dynamic>;
+    final data = (json['data'] ?? json) as Map<String, dynamic>;
+    final replayed = json['replayed'];
+    // Server menandai replay idempotensi di level atas. Teruskan agar UI bisa
+    // membedakan "baru diterima" vs "sudah pernah diterima" tanpa menebak.
+    if (replayed is bool) return {...data, 'replayed': replayed};
+    return data;
   }
 
   /// Backend: GET /api/v1/me/tracker
