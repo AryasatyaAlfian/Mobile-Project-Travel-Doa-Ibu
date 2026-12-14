@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/breakpoints.dart';
+import '../core/api_client.dart';
 import '../core/smooth_page_route.dart';
 import '../models/models.dart';
 import '../services/travel_api.dart';
@@ -30,6 +31,7 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
   int _selectedRoomIndex = 0; // 0: Quad, 1: Triple, 2: Double
   int? _selectedGroupIndex;
   bool _isFavorite = false;
+  bool _isFavoriteLoading = false;
 
   List<Map<String, dynamic>> _getRoomTypes(TravelPackage data) {
     final pricing = data.pricing;
@@ -101,6 +103,52 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
   void initState() {
     super.initState();
     _detailFuture = widget.api.package(widget.package.slug).catchError((_) => widget.package);
+    _loadFavorite();
+  }
+
+  Future<void> _loadFavorite() async {
+    if (widget.api.client.token == null) return;
+    try {
+      final favorites = await widget.api.favoritePackages();
+      if (!mounted) return;
+      setState(() {
+        _isFavorite = favorites.any(
+          (item) => item['slug'] == widget.package.slug,
+        );
+      });
+    } on ApiException catch (error) {
+      if (mounted) _showFavoriteMessage(error.message);
+    }
+  }
+
+  Future<void> _toggleFavorite() async {
+    if (widget.api.client.token == null) {
+      _showFavoriteMessage(
+        'Masuk terlebih dahulu untuk menyimpan paket favorit.',
+      );
+      return;
+    }
+    if (_isFavoriteLoading) return;
+
+    final nextFavorite = !_isFavorite;
+    setState(() => _isFavoriteLoading = true);
+    try {
+      await widget.api.setPackageFavorite(
+        widget.package.slug,
+        favorite: nextFavorite,
+      );
+      if (mounted) setState(() => _isFavorite = nextFavorite);
+    } on ApiException catch (error) {
+      if (mounted) _showFavoriteMessage(error.message);
+    } finally {
+      if (mounted) setState(() => _isFavoriteLoading = false);
+    }
+  }
+
+  void _showFavoriteMessage(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -201,7 +249,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                             fit: BoxFit.cover,
                             errorBuilder: (_, _, _) => Container(
                               color: const Color(0xFFEFE8DE),
-                              child: const Icon(Icons.image, size: 48, color: Colors.grey),
+                              child: const Icon(Icons.image, size: 48, color: Colors.grey,
+                              ),
                             ),
                           );
                         }
@@ -231,7 +280,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                   // Header Back, Share, Favorite
                   SafeArea(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8,
+                      ),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
@@ -245,15 +295,19 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                                 icon: Icons.share_outlined,
                                 onTap: () {
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Tautan paket telah disalin')),
+                                    const SnackBar(content: Text('Tautan paket telah disalin',
+                                      ),
+                                    ),
                                   );
                                 },
                               ),
                               const SizedBox(width: 8),
                               _buildCircleIconButton(
-                                icon: _isFavorite ? Icons.favorite : Icons.favorite_border,
+                                icon: _isFavoriteLoading
+                                    ? Icons.hourglass_top_rounded
+                                    : (_isFavorite ? Icons.favorite : Icons.favorite_border),
                                 color: _isFavorite ? Colors.red : const Color(0xFF1F1F1F),
-                                onTap: () => setState(() => _isFavorite = !_isFavorite),
+                                onTap: _toggleFavorite,
                               ),
                             ],
                           ),
@@ -266,7 +320,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                     bottom: 16,
                     right: 20,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.black.withValues(alpha: 0.55),
                         borderRadius: BorderRadius.circular(16),
@@ -306,7 +361,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                         children: [
                           if (data.category?.name != null && data.category!.name.isNotEmpty)
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6,
+                              ),
                               decoration: BoxDecoration(
                                 color: const Color(0xFFE8F1F8),
                                 borderRadius: BorderRadius.circular(20),
@@ -359,7 +415,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
 
                       // Golden Price Card
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14,
+                        ),
                         decoration: BoxDecoration(
                           gradient: const LinearGradient(
                             colors: [Color(0xFFF2D8AA), Color(0xFFECC485)],
@@ -409,7 +466,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                             ),
                             const SizedBox(width: 8),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7,
+                              ),
                               decoration: BoxDecoration(
                                 color: Colors.white,
                                 borderRadius: BorderRadius.circular(20),
@@ -429,7 +487,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                       const SizedBox(height: 24),
 
                       // Jadwal Keberangkatan
-                      _buildSectionHeader('Jadwal Keberangkatan', actionText: 'Lihat Semua'),
+                      _buildSectionHeader('Jadwal Keberangkatan', actionText: 'Lihat Semua',
+                      ),
                       const SizedBox(height: 12),
                       _buildDepartureGroupsList(data),
                       const SizedBox(height: 24),
@@ -459,7 +518,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                       ),
                       const SizedBox(height: 4),
                       GestureDetector(
-                        onTap: () => setState(() => _isDescriptionExpanded = !_isDescriptionExpanded),
+                        onTap: () => setState(() => _isDescriptionExpanded = !_isDescriptionExpanded,
+                        ),
                         child: Text(
                           _isDescriptionExpanded ? 'Tutup selengkapnya' : 'Baca selengkapnya',
                           style: const TextStyle(
@@ -534,7 +594,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                               onTap: () => _onRoomSelected(idx),
                               borderRadius: BorderRadius.circular(16),
                               child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14,
+                                ),
                                 decoration: BoxDecoration(
                                   color: isSelected ? const Color(0xFFFFF7EB) : Colors.white,
                                   borderRadius: BorderRadius.circular(16),
@@ -642,7 +703,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                       children: [
                         Text(
                           currentRoom != null ? 'Total Biaya' : 'Mulai dari',
-                          style: const TextStyle(fontSize: 11, color: Color(0xFF72787D)),
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF72787D),
+                          ),
                         ),
                         FittedBox(
                           fit: BoxFit.scaleDown,
@@ -687,7 +749,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                       backgroundColor: const Color(0xFFECC485),
                       foregroundColor: const Color(0xFF1F1F1F),
                       elevation: 0,
-                      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
+                      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14,
+                      ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(100),
                       ),
@@ -895,7 +958,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                     color: const Color(0xFFFFF7EB),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Icon(_mapFeatureIcon(f.icon), size: 18, color: const Color(0xFFB57F26)),
+                  child: Icon(_mapFeatureIcon(f.icon), size: 18, color: const Color(0xFFB57F26),
+                  ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -966,10 +1030,14 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
 
     if (dynamicFacilities.isEmpty) {
       dynamicFacilities.addAll([
-        {'icon': Icons.hotel_rounded, 'title': 'Akomodasi Hotel', 'subtitle': 'Sesuai Program'},
-        {'icon': Icons.flight_takeoff, 'title': 'Tiket Transportasi', 'subtitle': 'Pulang Pergi'},
-        {'icon': Icons.restaurant_outlined, 'title': 'Makan Terjadwal', 'subtitle': 'Selama Program'},
-        {'icon': Icons.verified_user_outlined, 'title': 'Asuransi Perjalanan', 'subtitle': 'Terlindungi'},
+        {'icon': Icons.hotel_rounded, 'title': 'Akomodasi Hotel', 'subtitle': 'Sesuai Program',
+        },
+        {'icon': Icons.flight_takeoff, 'title': 'Tiket Transportasi', 'subtitle': 'Pulang Pergi',
+        },
+        {'icon': Icons.restaurant_outlined, 'title': 'Makan Terjadwal', 'subtitle': 'Selama Program',
+        },
+        {'icon': Icons.verified_user_outlined, 'title': 'Asuransi Perjalanan', 'subtitle': 'Terlindungi',
+        },
       ]);
     }
 
@@ -1000,7 +1068,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                   color: const Color(0xFFFFF7EB),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(f['icon'] as IconData, size: 18, color: const Color(0xFFB57F26)),
+                child: Icon(f['icon'] as IconData, size: 18, color: const Color(0xFFB57F26),
+                ),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -1040,14 +1109,18 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
   IconData _mapFeatureIcon(String? icon) {
     if (icon == null) return Icons.verified_outlined;
     final lower = icon.toLowerCase();
-    if (lower.contains('hotel') || lower.contains('bed') || lower.contains('room')) return Icons.hotel_rounded;
+    if (lower.contains('hotel') || lower.contains('bed') || lower.contains('room')) {
+      return Icons.hotel_rounded;
+    }
     if (lower.contains('flight') || lower.contains('plane') || lower.contains('pesawat') || lower.contains('tiket')) {
       return Icons.flight_takeoff;
     }
     if (lower.contains('bus') || lower.contains('transport') || lower.contains('mobil')) {
       return Icons.directions_bus_outlined;
     }
-    if (lower.contains('visa') || lower.contains('doc') || lower.contains('paspor')) return Icons.description_outlined;
+    if (lower.contains('visa') || lower.contains('doc') || lower.contains('paspor')) {
+      return Icons.description_outlined;
+    }
     if (lower.contains('food') || lower.contains('meal') || lower.contains('makan') || lower.contains('kuliner')) {
       return Icons.restaurant_outlined;
     }
@@ -1057,23 +1130,35 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
     if (lower.contains('bag') || lower.contains('luggage') || lower.contains('koper') || lower.contains('perlengkapan')) {
       return Icons.luggage_outlined;
     }
-    if (lower.contains('manasik') || lower.contains('book') || lower.contains('buku')) return Icons.menu_book_outlined;
-    if (lower.contains('asuransi') || lower.contains('shield') || lower.contains('safe')) return Icons.security_rounded;
+    if (lower.contains('manasik') || lower.contains('book') || lower.contains('buku')) {
+      return Icons.menu_book_outlined;
+    }
+    if (lower.contains('asuransi') || lower.contains('shield') || lower.contains('safe')) {
+      return Icons.security_rounded;
+    }
     return Icons.verified_outlined;
   }
 
   IconData _mapInclusionIcon(String text) {
     final lower = text.toLowerCase();
-    if (lower.contains('hotel') || lower.contains('kamar') || lower.contains('akomodasi')) return Icons.hotel_rounded;
-    if (lower.contains('pesawat') || lower.contains('tiket') || lower.contains('flight')) return Icons.flight_takeoff;
+    if (lower.contains('hotel') || lower.contains('kamar') || lower.contains('akomodasi')) {
+      return Icons.hotel_rounded;
+    }
+    if (lower.contains('pesawat') || lower.contains('tiket') || lower.contains('flight')) {
+      return Icons.flight_takeoff;
+    }
     if (lower.contains('bus') || lower.contains('transport') || lower.contains('kendaraan')) {
       return Icons.directions_bus_outlined;
     }
     if (lower.contains('makan') || lower.contains('konsumsi') || lower.contains('sarapan')) {
       return Icons.restaurant_outlined;
     }
-    if (lower.contains('visa') || lower.contains('paspor') || lower.contains('dokumen')) return Icons.description_outlined;
-    if (lower.contains('asuransi')) return Icons.security_rounded;
+    if (lower.contains('visa') || lower.contains('paspor') || lower.contains('dokumen')) {
+      return Icons.description_outlined;
+    }
+    if (lower.contains('asuransi')) {
+      return Icons.security_rounded;
+    }
     if (lower.contains('muthawwif') || lower.contains('guide') || lower.contains('pemandu') || lower.contains('leader')) {
       return Icons.support_agent_rounded;
     }
@@ -1112,7 +1197,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                   color: const Color(0xFFEBF5FF),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(Icons.flight_takeoff_rounded, size: 20, color: Color(0xFF1E40AF)),
+                child: const Icon(Icons.flight_takeoff_rounded, size: 20, color: Color(0xFF1E40AF),
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1176,7 +1262,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                     color: const Color(0xFFFFF7EB),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(Icons.apartment_rounded, size: 20, color: Color(0xFFB57F26)),
+                  child: const Icon(Icons.apartment_rounded, size: 20, color: Color(0xFFB57F26),
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -1195,14 +1282,16 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                         const SizedBox(height: 2),
                         Text(
                           hotel.items.join(', '),
-                          style: const TextStyle(fontSize: 11, color: Color(0xFF72787D)),
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF72787D),
+                          ),
                         ),
                       ],
                     ],
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     color: selectedGroup.hotelsConfirmed ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
                     borderRadius: BorderRadius.circular(6),
@@ -1273,7 +1362,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                   color: const Color(0xFFFFF7EB),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(Icons.apartment_rounded, size: 20, color: Color(0xFFB57F26)),
+                child: const Icon(Icons.apartment_rounded, size: 20, color: Color(0xFFB57F26),
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1292,7 +1382,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                       const SizedBox(height: 2),
                       Text(
                         data.category!.name,
-                        style: const TextStyle(fontSize: 11, color: Color(0xFF72787D)),
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF72787D),
+                        ),
                       ),
                     ],
                   ],
@@ -1302,7 +1393,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: List.generate(
                   starCount,
-                  (_) => const Icon(Icons.star, size: 14, color: Color(0xFFE8B972)),
+                  (_) => const Icon(Icons.star, size: 14, color: Color(0xFFE8B972),
+                  ),
                 ),
               ),
             ],
@@ -1329,12 +1421,14 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
         ),
         child: const Row(
           children: [
-            Icon(Icons.calendar_today_outlined, size: 20, color: Color(0xFFB57F26)),
+            Icon(Icons.calendar_today_outlined, size: 20, color: Color(0xFFB57F26),
+            ),
             SizedBox(width: 12),
             Expanded(
               child: Text(
                 'Jadwal itinerary harian detail akan diinformasikan oleh tim pembimbing sebelum keberangkatan.',
-                style: TextStyle(fontSize: 13, color: Color(0xFF555B60), height: 1.4),
+                style: TextStyle(fontSize: 13, color: Color(0xFF555B60), height: 1.4,
+                ),
               ),
             ),
           ],
@@ -1420,7 +1514,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                       if (item.meals != null && item.meals!.isNotEmpty) ...[
                         const SizedBox(height: 4),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2,
+                          ),
                           decoration: BoxDecoration(
                             color: const Color(0xFFFFF7EB),
                             borderRadius: BorderRadius.circular(6),
@@ -1500,12 +1595,14 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.check_circle_rounded, size: 16, color: Color(0xFF10B981)),
+                  const Icon(Icons.check_circle_rounded, size: 16, color: Color(0xFF10B981),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       inc,
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF333333)),
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF333333),
+                      ),
                     ),
                   ),
                 ],
@@ -1528,12 +1625,14 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.cancel_rounded, size: 16, color: Color(0xFFEF4444)),
+                  const Icon(Icons.cancel_rounded, size: 16, color: Color(0xFFEF4444),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       exc,
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF333333)),
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF333333),
+                      ),
                     ),
                   ),
                 ],
@@ -1579,12 +1678,14 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.assignment_outlined, size: 16, color: Color(0xFFB57F26)),
+                  const Icon(Icons.assignment_outlined, size: 16, color: Color(0xFFB57F26),
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       doc,
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF444444)),
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF444444),
+                      ),
                     ),
                   ),
                 ],
@@ -1603,7 +1704,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.info_outline, size: 16, color: Color(0xFFB57F26)),
+                  const Icon(Icons.info_outline, size: 16, color: Color(0xFFB57F26),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Column(
@@ -1620,7 +1722,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                         const SizedBox(height: 2),
                         Text(
                           data.importantNotes!,
-                          style: const TextStyle(fontSize: 11, height: 1.4, color: Color(0xFF5A492E)),
+                          style: const TextStyle(fontSize: 11, height: 1.4, color: Color(0xFF5A492E),
+                          ),
                         ),
                       ],
                     ),
@@ -1647,7 +1750,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
             color: Colors.white,
             borderRadius: BorderRadius.circular(16),
             child: Theme(
-              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              data: Theme.of(context,
+              ).copyWith(dividerColor: Colors.transparent),
               child: ExpansionTile(
                 title: Text(
                   faq['question'] as String,
@@ -1663,7 +1767,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                 children: [
                   Text(
                     faq['answer'] as String,
-                    style: const TextStyle(fontSize: 12, height: 1.4, color: Color(0xFF555B60)),
+                    style: const TextStyle(fontSize: 12, height: 1.4, color: Color(0xFF555B60),
+                    ),
                   ),
                 ],
               ),
@@ -1675,7 +1780,8 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
   }
 
   String _monthName(int month) {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+    ];
     return (month >= 1 && month <= 12) ? months[month - 1] : '';
   }
 }

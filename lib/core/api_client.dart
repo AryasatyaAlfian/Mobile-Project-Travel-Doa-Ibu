@@ -63,7 +63,9 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]) {
-    return _send(() => _http.post(_uri(path), headers: _headers(), body: jsonEncode(body ?? {})));
+    return _send(() => _http.post(_uri(path), headers: _headers(), body: jsonEncode(body ?? {}),
+      ),
+    );
   }
 
   /// POST dengan header tambahan (mis. Idempotency-Key untuk SOS).
@@ -76,15 +78,23 @@ class ApiClient {
           _uri(path),
           headers: {..._headers(), ...headers},
           body: jsonEncode(body),
-        ));
+        ),
+    );
   }
 
   Future<Map<String, dynamic>> patch(String path, Map<String, dynamic> body) {
-    return _send(() => _http.patch(_uri(path), headers: _headers(), body: jsonEncode(body)));
+    return _send(() => _http.patch(_uri(path), headers: _headers(), body: jsonEncode(body)),
+    );
   }
 
   Future<Map<String, dynamic>> put(String path, [Map<String, dynamic>? body]) {
-    return _send(() => _http.put(_uri(path), headers: _headers(), body: jsonEncode(body ?? {})));
+    return _send(() => _http.put(_uri(path), headers: _headers(), body: jsonEncode(body ?? {}),
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>> delete(String path) {
+    return _send(() => _http.delete(_uri(path), headers: _headers()));
   }
 
 
@@ -102,7 +112,8 @@ class ApiClient {
         if (token != null) 'Authorization': 'Bearer $token',
       })
       ..fields.addAll(fields)
-      ..files.add(await http.MultipartFile.fromPath(field, filePath, filename: filename));
+      ..files.add(await http.MultipartFile.fromPath(field, filePath, filename: filename),
+      );
 
     final http.Response response;
     try {
@@ -120,9 +131,11 @@ class ApiClient {
 
     final errors = <String, List<String>>{};
     if (body['errors'] is Map) {
-      (body['errors'] as Map).forEach((key, value) => errors['$key'] = (value as List).map((e) => '$e').toList());
+      (body['errors'] as Map).forEach((key, value) => errors['$key'] = (value as List).map((e) => '$e').toList(),
+      );
     }
-    throw ApiException(body['message'] as String? ?? 'Gagal mengunggah berkas (${response.statusCode}).', statusCode: response.statusCode, errors: errors);
+    throw ApiException(body['message'] as String? ?? 'Gagal mengunggah berkas (${response.statusCode}).', statusCode: response.statusCode, errors: errors,
+    );
   }
 
   /// Unduh isi berkas (dokumen) dengan token Bearer.
@@ -132,14 +145,18 @@ class ApiClient {
       response = await _http.get(_uri(path), headers: {
         'Accept': '*/*',
         if (token != null) 'Authorization': 'Bearer $token',
-      }).timeout(ApiConfig.timeout);
+      },
+          ).timeout(ApiConfig.timeout);
     } on TimeoutException {
       throw ApiException('Unduhan melewati batas waktu.');
     } catch (_) {
       throw ApiException('Tidak dapat mengunduh berkas.');
     }
-    if (response.statusCode >= 200 && response.statusCode < 300) return response.bodyBytes;
-    throw ApiException('Gagal mengunduh berkas (${response.statusCode}).', statusCode: response.statusCode);
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return response.bodyBytes;
+    }
+    throw ApiException('Gagal mengunduh berkas (${response.statusCode}).', statusCode: response.statusCode,
+    );
   }
 
   Uri _uri(String path, [Map<String, String>? query]) {
@@ -153,7 +170,8 @@ class ApiClient {
         if (token != null) 'Authorization': 'Bearer $token',
       };
 
-  Future<Map<String, dynamic>> _send(Future<http.Response> Function() request) async {
+  Future<Map<String, dynamic>> _send(Future<http.Response> Function() request,
+  ) async {
     final http.Response response;
     try {
       response = await request().timeout(ApiConfig.timeout);

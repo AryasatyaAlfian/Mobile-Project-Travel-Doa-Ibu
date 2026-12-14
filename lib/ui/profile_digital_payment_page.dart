@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../services/travel_api.dart';
 import '../core/smooth_page_route.dart';
 import 'profile_bank_transfer_qris_page.dart';
-import 'profile_card_payment_page.dart';
-import 'profile_paypal_page.dart';
 
-/// Halaman Utama Digital Payment (Kelola Metode Pembayaran)
+/// Informasi metode pembayaran yang dikonfigurasi oleh backend.
 /// Layout 1:1 Presisi Sesuai Figma Prototype
 class ProfileDigitalPaymentPage extends StatelessWidget {
-  const ProfileDigitalPaymentPage({super.key});
+  const ProfileDigitalPaymentPage({super.key, this.api});
+
+  final TravelApi? api;
 
   static const Color _gold = Color(0xFFECC485);
   static const Color _bg = Color(0xFFFFF8EC);
@@ -47,13 +48,15 @@ class ProfileDigitalPaymentPage extends StatelessWidget {
               children: [
                 // Top Bar Navigasi (Tinggi 44px, Ikon Back Putih & Judul Emas Tengah)
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2,
+                  ),
                   child: SizedBox(
                     height: 44,
                     child: Row(
                       children: [
                         IconButton(
-                          icon: const Icon(Icons.arrow_back, color: Colors.white, size: 22),
+                          icon: const Icon(Icons.arrow_back, color: Colors.white, size: 22,
+                          ),
                           onPressed: () => Navigator.pop(context),
                         ),
                         Expanded(
@@ -105,13 +108,15 @@ class ProfileDigitalPaymentPage extends StatelessWidget {
                                   const Positioned(
                                     top: 12,
                                     left: 10,
-                                    child: Icon(Icons.auto_awesome, color: Color(0xFFECC485), size: 16),
+                                    child: Icon(Icons.auto_awesome, color: Color(0xFFECC485), size: 16,
+                                    ),
                                   ),
                                   // Sparkle kanan bawah
                                   const Positioned(
                                     bottom: 12,
                                     right: 8,
-                                    child: Icon(Icons.auto_awesome, color: Color(0xFFECC485), size: 14),
+                                    child: Icon(Icons.auto_awesome, color: Color(0xFFECC485), size: 14,
+                                    ),
                                   ),
                                   // Kartu Hitam Belakang (Miring)
                                   Transform.rotate(
@@ -124,7 +129,8 @@ class ProfileDigitalPaymentPage extends StatelessWidget {
                                         borderRadius: BorderRadius.circular(16),
                                         boxShadow: [
                                           BoxShadow(
-                                            color: Colors.black.withValues(alpha: 0.15),
+                                            color: Colors.black.withValues(alpha: 0.15,
+                                            ),
                                             blurRadius: 10,
                                             offset: const Offset(2, 4),
                                           ),
@@ -139,14 +145,16 @@ class ProfileDigitalPaymentPage extends StatelessWidget {
                                     padding: const EdgeInsets.all(12),
                                     decoration: BoxDecoration(
                                       gradient: const LinearGradient(
-                                        colors: [Color(0xFFEBC78C), Color(0xFFD4A359)],
+                                        colors: [Color(0xFFEBC78C), Color(0xFFD4A359),
+                                        ],
                                         begin: Alignment.topLeft,
                                         end: Alignment.bottomRight,
                                       ),
                                       borderRadius: BorderRadius.circular(16),
                                       boxShadow: [
                                         BoxShadow(
-                                          color: const Color(0xFFD4A359).withValues(alpha: 0.3),
+                                          color: const Color(0xFFD4A359,
+                                          ).withValues(alpha: 0.3),
                                           blurRadius: 12,
                                           offset: const Offset(0, 4),
                                         ),
@@ -160,9 +168,13 @@ class ProfileDigitalPaymentPage extends StatelessWidget {
                                         Column(
                                           crossAxisAlignment: CrossAxisAlignment.start,
                                           children: [
-                                            Container(width: 24, height: 3, decoration: BoxDecoration(color: Colors.black12, borderRadius: BorderRadius.circular(2))),
+                                            Container(width: 24, height: 3, decoration: BoxDecoration(color: Colors.black12, borderRadius: BorderRadius.circular(2),
+                                              ),
+                                            ),
                                             const SizedBox(height: 3),
-                                            Container(width: 16, height: 3, decoration: BoxDecoration(color: Colors.black12, borderRadius: BorderRadius.circular(2))),
+                                            Container(width: 16, height: 3, decoration: BoxDecoration(color: Colors.black12, borderRadius: BorderRadius.circular(2),
+                                              ),
+                                            ),
                                           ],
                                         ),
                                         Align(
@@ -174,7 +186,8 @@ class ProfileDigitalPaymentPage extends StatelessWidget {
                                               color: const Color(0xFF1F1F1F),
                                               borderRadius: BorderRadius.circular(8),
                                             ),
-                                            child: const Icon(Icons.add, color: Colors.white, size: 18),
+                                            child: const Icon(Icons.add, color: Colors.white, size: 18,
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -188,7 +201,7 @@ class ProfileDigitalPaymentPage extends StatelessWidget {
 
                           // Judul & Subtitle
                           Text(
-                            'Kelola Metode Pembayaran Anda',
+                            'Informasi Pembayaran',
                             textAlign: TextAlign.center,
                             style: GoogleFonts.poppins(
                               fontSize: 16,
@@ -198,7 +211,7 @@ class ProfileDigitalPaymentPage extends StatelessWidget {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Tambah dan kelola metode pembayaran\nuntuk mempermudah transaksi Anda.',
+                            'Metode pembayaran ditentukan oleh admin dan tersedia pada detail pesanan.',
                             textAlign: TextAlign.center,
                             style: GoogleFonts.poppins(
                               fontSize: 12,
@@ -218,90 +231,28 @@ class ProfileDigitalPaymentPage extends StatelessWidget {
                                 color: Color(0xFF1F1F1F),
                                 shape: BoxShape.circle,
                               ),
-                              child: const Icon(Icons.account_balance_rounded, color: Colors.white, size: 22),
+                              child: const Icon(Icons.account_balance_rounded, color: Colors.white, size: 22,
+                              ),
                             ),
                             title: 'Transfer Bank / QRIS',
                             subtitle: 'Transfer bank atau scan QRIS',
                             onTap: () {
                               Navigator.push(
                                 context,
-                                SmoothPageRoute(page: const ProfileBankTransferQrisPage()),
+                                SmoothPageRoute(page: ProfileBankTransferQrisPage(api: api),
+                                ),
                               );
                             },
                           ),
-                          const SizedBox(height: 12),
-
-                          // Opsi 2: Kartu Kredit/Debit
-                          _buildOptionCard(
-                            context: context,
-                            iconWidget: Container(
-                              width: 44,
-                              height: 44,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFFF3C47D),
-                                shape: BoxShape.circle,
+                          const SizedBox(height: 18),
+                          Text(
+                            'Pembayaran dilakukan per pesanan. Untuk membayar atau mengirim bukti transfer, buka detail pesanan Anda.',
+                            textAlign: TextAlign.center,
+                            style: GoogleFonts.poppins(
+                              fontSize: 12,
+                              color: _muted,
+                              height: 1.5,
                               ),
-                              child: Center(
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      width: 14,
-                                      height: 14,
-                                      decoration: const BoxDecoration(color: Color(0xFFE11D48), shape: BoxShape.circle),
-                                    ),
-                                    Transform.translate(
-                                      offset: const Offset(-5, 0),
-                                      child: Container(
-                                        width: 14,
-                                        height: 14,
-                                        decoration: BoxDecoration(color: const Color(0xFFF59E0B).withValues(alpha: 0.85), shape: BoxShape.circle),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            title: 'Kartu Kredit/Debit',
-                            subtitle: 'Tambah kartu Visa, Mastercard, dll',
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                SmoothPageRoute(page: const ProfilePaymentMethodsPage()),
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 12),
-
-                          // Opsi 3: Paypal
-                          _buildOptionCard(
-                            context: context,
-                            iconWidget: Container(
-                              width: 44,
-                              height: 44,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFFE0F2FE),
-                                shape: BoxShape.circle,
-                              ),
-                              alignment: Alignment.center,
-                              child: const Text(
-                                'P',
-                                style: TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w900,
-                                  fontStyle: FontStyle.italic,
-                                  color: Color(0xFF003087),
-                                ),
-                              ),
-                            ),
-                            title: 'Paypal',
-                            subtitle: 'Hubungkan akun Paypal Anda',
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                SmoothPageRoute(page: const ProfilePaypalPage()),
-                              );
-                            },
                           ),
                         ],
                       ),
@@ -363,8 +314,7 @@ class ProfileDigitalPaymentPage extends StatelessWidget {
                       subtitle,
                       style: GoogleFonts.poppins(
                         fontSize: 11,
-                        color: _muted,
-                      ),
+                        color: _muted),
                     ),
                   ],
                 ),

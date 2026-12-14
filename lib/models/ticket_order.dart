@@ -27,6 +27,22 @@ class TicketOrder {
     this.hotelsConfirmed,
     this.airlinesConfirmed,
     this.accommodationUpdatedAt,
+    this.backendBookingId,
+    this.canCancel = true,
+    this.backendStatusLabel,
+    this.statusGroup,
+    this.paymentStatus,
+    this.paymentStatusLabel,
+    this.amountDue,
+    this.paidAmount,
+    this.participantCount,
+    this.roomTypeValue,
+    this.returnDate,
+    this.paymentMethodName,
+    this.whatsappGroupUrlValue,
+    this.tourLeaderNameValue,
+    this.serverTicketNumber,
+    this.qrToken,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
@@ -61,14 +77,36 @@ class TicketOrder {
   final bool? hotelsConfirmed;
   final bool? airlinesConfirmed;
   final String? accommodationUpdatedAt;
+  final int? backendBookingId;
+  final bool canCancel;
+  final String? backendStatusLabel;
+  final String? statusGroup;
+  final String? paymentStatus;
+  final String? paymentStatusLabel;
+  final double? amountDue;
+  final double? paidAmount;
+  final int? participantCount;
+  final String? roomTypeValue;
+  final String? returnDate;
+  final String? paymentMethodName;
+  final String? whatsappGroupUrlValue;
+  final String? tourLeaderNameValue;
+  final String? serverTicketNumber;
+  final String? qrToken;
   final DateTime createdAt;
 
-  bool get isPendingPayment => status == 'new' || status == 'pending';
+  bool get isPendingPayment =>
+      paymentStatus == 'unpaid' ||
+      paymentStatus == 'waiting_verification' ||
+      status == 'new' || status == 'pending';
   bool get isConfirmed => status == 'booked' || status == 'confirmed' || status == 'paid';
   bool get isCompleted => status == 'completed';
   bool get isCancelled => status == 'cancelled';
 
   String get statusLabel {
+    if (backendStatusLabel != null && backendStatusLabel!.isNotEmpty) {
+      return backendStatusLabel!;
+    }
     if (status == 'paid' || status == 'confirmed') return 'Sudah Dibayar';
     if (status == 'booked') return 'Dikonfirmasi';
     if (isPendingPayment) return 'Menunggu Pembayaran';
@@ -78,8 +116,8 @@ class TicketOrder {
   }
 
   /// Helper untuk tampilan E-Tiket & Detail Order presisi sesuai Figma
-  String get bookingCode => 'TDI-$id';
-  String get ticketNumber => '176-2400$id';
+  String get bookingCode => id.startsWith('TDI-') ? id : 'TDI-$id';
+  String get ticketNumber => serverTicketNumber ?? '';
 
   String get originCode => 'CGK';
   String get originCity => 'Jakarta';
@@ -108,13 +146,15 @@ class TicketOrder {
   String get seatNumber => seatInfo.contains('Disesuaikan') ? '32A' : seatInfo;
   String get baggageWeight => checkedBaggage.contains('Bagasi') ? checkedBaggage.replaceAll('Bagasi ', '') : '30 kg';
 
-  String get whatsappGroupUrl => 'chat.whatsapp.com/JpD15Jan-Doaibu';
-  String get tourLeaderName => 'Rizal Hakim';
-  String get tourLeaderRole => 'Tour Leader · ${packageName.toLowerCase().contains('japan') ? 'Japan Discovery' : 'Umrah Reguler'}';
-  String get paymentMethod => 'Virtual Account BSI';
-  String get totalPaidFormatted => 'Rp 15.000.000';
-  String get roomType => 'Double';
-  String get returnDateFormatted => '21 Januari 2026';
+  String get whatsappGroupUrl => whatsappGroupUrlValue ?? '';
+  String get tourLeaderName => tourLeaderNameValue ?? 'Belum tersedia';
+  String get tourLeaderRole => 'Tour Leader';
+  String get paymentMethod => paymentMethodName ?? 'Belum tersedia';
+  String get totalPaidFormatted => paidAmount == null
+      ? 'Belum tersedia'
+      : 'Rp ${paidAmount!.toStringAsFixed(0)}';
+  String get roomType => roomTypeValue ?? 'Belum tersedia';
+  String get returnDateFormatted => returnDate ?? 'Belum tersedia';
 
   TicketOrder copyWith({
     String? id,
@@ -140,6 +180,22 @@ class TicketOrder {
     bool? hotelsConfirmed,
     bool? airlinesConfirmed,
     String? accommodationUpdatedAt,
+    int? backendBookingId,
+    bool? canCancel,
+    String? backendStatusLabel,
+    String? statusGroup,
+    String? paymentStatus,
+    String? paymentStatusLabel,
+    double? amountDue,
+    double? paidAmount,
+    int? participantCount,
+    String? roomTypeValue,
+    String? returnDate,
+    String? paymentMethodName,
+    String? whatsappGroupUrlValue,
+    String? tourLeaderNameValue,
+    String? serverTicketNumber,
+    String? qrToken,
     DateTime? createdAt,
   }) {
     return TicketOrder(
@@ -166,6 +222,23 @@ class TicketOrder {
       hotelsConfirmed: hotelsConfirmed ?? this.hotelsConfirmed,
       airlinesConfirmed: airlinesConfirmed ?? this.airlinesConfirmed,
       accommodationUpdatedAt: accommodationUpdatedAt ?? this.accommodationUpdatedAt,
+      backendBookingId: backendBookingId ?? this.backendBookingId,
+      canCancel: canCancel ?? this.canCancel,
+      backendStatusLabel: backendStatusLabel ?? this.backendStatusLabel,
+      statusGroup: statusGroup ?? this.statusGroup,
+      paymentStatus: paymentStatus ?? this.paymentStatus,
+      paymentStatusLabel: paymentStatusLabel ?? this.paymentStatusLabel,
+      amountDue: amountDue ?? this.amountDue,
+      paidAmount: paidAmount ?? this.paidAmount,
+      participantCount: participantCount ?? this.participantCount,
+      roomTypeValue: roomTypeValue ?? this.roomTypeValue,
+      returnDate: returnDate ?? this.returnDate,
+      paymentMethodName: paymentMethodName ?? this.paymentMethodName,
+      whatsappGroupUrlValue:
+          whatsappGroupUrlValue ?? this.whatsappGroupUrlValue,
+      tourLeaderNameValue: tourLeaderNameValue ?? this.tourLeaderNameValue,
+      serverTicketNumber: serverTicketNumber ?? this.serverTicketNumber,
+      qrToken: qrToken ?? this.qrToken,
       createdAt: createdAt ?? this.createdAt,
     );
   }
@@ -194,6 +267,23 @@ class TicketOrder {
         if (hotelsConfirmed != null) 'hotels_confirmed': hotelsConfirmed,
         if (airlinesConfirmed != null) 'airlines_confirmed': airlinesConfirmed,
         if (accommodationUpdatedAt != null) 'accommodation_updated_at': accommodationUpdatedAt,
+    if (backendBookingId != null) 'backend_booking_id': backendBookingId,
+    'can_cancel': canCancel,
+    if (backendStatusLabel != null) 'backend_status_label': backendStatusLabel,
+    if (statusGroup != null) 'status_group': statusGroup,
+    if (paymentStatus != null) 'payment_status': paymentStatus,
+    if (paymentStatusLabel != null) 'payment_status_label': paymentStatusLabel,
+    if (amountDue != null) 'amount_due': amountDue,
+    if (paidAmount != null) 'paid_amount': paidAmount,
+    if (participantCount != null) 'participant_count': participantCount,
+    if (roomTypeValue != null) 'room_type_value': roomTypeValue,
+    if (returnDate != null) 'return_date': returnDate,
+    if (paymentMethodName != null) 'payment_method_name': paymentMethodName,
+    if (whatsappGroupUrlValue != null)
+      'whatsapp_group_url': whatsappGroupUrlValue,
+    if (tourLeaderNameValue != null) 'tour_leader_name': tourLeaderNameValue,
+    if (serverTicketNumber != null) 'server_ticket_number': serverTicketNumber,
+    if (qrToken != null) 'qr_token': qrToken,
         'created_at': createdAt.toIso8601String(),
       };
 
@@ -233,8 +323,23 @@ class TicketOrder {
       hotelsConfirmed: json['hotels_confirmed'] as bool?,
       airlinesConfirmed: json['airlines_confirmed'] as bool?,
       accommodationUpdatedAt: json['accommodation_updated_at'] as String?,
+      backendBookingId: (json['backend_booking_id'] as num?)?.toInt(),
+      canCancel: json['can_cancel'] as bool? ?? true,
+      backendStatusLabel: json['backend_status_label'] as String?,
+      statusGroup: json['status_group'] as String?,
+      paymentStatus: json['payment_status'] as String?,
+      paymentStatusLabel: json['payment_status_label'] as String?,
+      amountDue: (json['amount_due'] as num?)?.toDouble(),
+      paidAmount: (json['paid_amount'] as num?)?.toDouble(),
+      participantCount: (json['participant_count'] as num?)?.toInt(),
+      roomTypeValue: json['room_type_value'] as String?,
+      returnDate: json['return_date'] as String?,
+      paymentMethodName: json['payment_method_name'] as String?,
+      whatsappGroupUrlValue: json['whatsapp_group_url'] as String?,
+      tourLeaderNameValue: json['tour_leader_name'] as String?,
+      serverTicketNumber: json['server_ticket_number'] as String?,
+      qrToken: json['qr_token'] as String?,
       createdAt: json['created_at'] != null ? DateTime.tryParse(json['created_at'] as String) : null,
     );
   }
 }
-

@@ -78,7 +78,8 @@ class TrackerResult {
 
   /// 5xx atau respons rusak — kegagalan di sisi server.
   factory TrackerResult.server([String message = '', int? statusCode]) =>
-      TrackerResult._(TrackerStatus.server, message: message, statusCode: statusCode);
+      TrackerResult._(TrackerStatus.server, message: message, statusCode: statusCode,
+      );
 
   final TrackerStatus status;
 
@@ -108,7 +109,8 @@ class TravelApi {
 
   /// Profil pengguna yang sedang login saat ini (disimpan persisten ke storage & memori)
   static AppUser? _currentUser;
-  static final ValueNotifier<AppUser?> userNotifier = ValueNotifier<AppUser?>(null);
+  static final ValueNotifier<AppUser?> userNotifier = ValueNotifier<AppUser?>(null,
+  );
 
   static AppUser? get currentUser {
     if (_currentUser == null) {
@@ -118,7 +120,8 @@ class TravelApi {
       final cached = AppStorage.instance.get('user_profile');
       if (cached != null && cached.isNotEmpty) {
         try {
-          _currentUser = AppUser.fromJson(jsonDecode(cached) as Map<String, dynamic>);
+          _currentUser = AppUser.fromJson(jsonDecode(cached) as Map<String, dynamic>,
+          );
           userNotifier.value = _currentUser;
         } catch (_) {}
       }
@@ -162,7 +165,8 @@ class TravelApi {
       if (featured == true) 'featured': 1,
       'page': page,
       'per_page': ?perPage,
-    });
+    },
+    );
     return Paginated.fromJson(json, TravelPackage.fromJson);
   }
 
@@ -230,16 +234,20 @@ class TravelApi {
   }
 
   Future<TravelPackage> package(String slug) async =>
-      TravelPackage.fromJson((await client.get('/packages/$slug'))['data'] as Map<String, dynamic>);
+      TravelPackage.fromJson((await client.get('/packages/$slug'))['data'] as Map<String, dynamic>,
+  );
 
   Future<Paginated<Testimonial>> testimonials({int page = 1}) async =>
-      Paginated.fromJson(await client.get('/testimonials', query: {'page': page}), Testimonial.fromJson);
+      Paginated.fromJson(await client.get('/testimonials', query: {'page': page}), Testimonial.fromJson,
+      );
 
   Future<Paginated<BlogPost>> posts({int page = 1}) async =>
-      Paginated.fromJson(await client.get('/posts', query: {'page': page}), BlogPost.fromJson);
+      Paginated.fromJson(await client.get('/posts', query: {'page': page}), BlogPost.fromJson,
+  );
 
   Future<BlogPost> post(String slug) async =>
-      BlogPost.fromJson((await client.get('/posts/$slug'))['data'] as Map<String, dynamic>);
+      BlogPost.fromJson((await client.get('/posts/$slug'))['data'] as Map<String, dynamic>,
+  );
 
   Future<List<Map<String, dynamic>>> faqs() async {
     try {
@@ -259,8 +267,17 @@ class TravelApi {
   // ---- Form (tersimpan ke tabel yang sama dengan form web) ----
 
   /// Mengembalikan pesan sukses dari server.
-  Future<String> submitBooking(BookingRequest request) async =>
-      (await client.post('/bookings', request.toJson()))['message'] as String;
+  Future<Map<String, dynamic>> submitBooking(BookingRequest request) async {
+    final response = await client.post('/bookings', request.toJson());
+    final data = (response['data'] as Map?)?.cast<String, dynamic>();
+    if (data == null) {
+      throw ApiException('Respons pemesanan dari server tidak valid.');
+    }
+    return {
+      'message': response['message'] as String? ?? 'Pemesanan diterima.',
+      'data': data,
+    };
+  }
 
   Future<String> submitContact({
     required String name,
@@ -304,13 +321,15 @@ class TravelApi {
     final token = json['token'];
     final profile = json['user'];
     if (token is! String || token.trim().isEmpty || profile is! Map<String, dynamic>) {
-      throw ApiException('Respons autentikasi server tidak valid. Silakan coba lagi.');
+      throw ApiException('Respons autentikasi server tidak valid. Silakan coba lagi.',
+      );
     }
     final AppUser user;
     try {
       user = AppUser.fromJson(profile);
     } catch (_) {
-      throw ApiException('Respons autentikasi server tidak valid. Silakan coba lagi.');
+      throw ApiException('Respons autentikasi server tidak valid. Silakan coba lagi.',
+      );
     }
     client.token = token;
     currentUser = user;
@@ -356,33 +375,17 @@ class TravelApi {
   /// Mengirimkan permintaan OTP reset password ke email.
   /// Backend: POST /api/v1/auth/password/forgot
   Future<Map<String, dynamic>> requestPasswordReset(String email) async {
-    try {
-      final json = await client.post('/auth/password/forgot', {'email': email});
+    final json = await client.post('/auth/password/forgot', {'email': email});
       return {
         'message': json['message'] as String? ?? 'Kode verifikasi telah dikirimkan ke email Anda.',
         'resend_after': (json['resend_after'] as num?)?.toInt() ?? 60,
       };
-    } on ApiException catch (e) {
-      if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
-        rethrow;
-      }
-      // shortcut: offline fallback simulasi saat backend lokal mati, hapus saat production
-      return {
-        'message': 'Kode verifikasi 6 digit telah dikirimkan ke email Anda.',
-        'resend_after': 60,
-      };
-    } catch (_) {
-      return {
-        'message': 'Kode verifikasi 6 digit telah dikirimkan ke email Anda.',
-        'resend_after': 60,
-      };
     }
-  }
 
   /// Verifikasi kode OTP 6 digit dan mengembalikan reset_token untuk step reset.
   /// Backend: POST /api/v1/auth/password/verify-otp
-  Future<String> verifyPasswordResetOtp({required String email, required String otp}) async {
-    try {
+  Future<String> verifyPasswordResetOtp({required String email, required String otp,
+  }) async {
       final json = await client.post('/auth/password/verify-otp', {
         'email': email,
         'otp': otp,
@@ -392,22 +395,7 @@ class TravelApi {
         throw ApiException('Token reset password tidak valid dari server.');
       }
       return token;
-    } on ApiException catch (e) {
-      if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
-        rethrow;
-      }
-      // shortcut: offline fallback simulasi jika 6 digit angka, hapus saat production
-      if (otp.length == 6 && int.tryParse(otp) != null) {
-        return 'mock_reset_token_${DateTime.now().millisecondsSinceEpoch}';
-      }
-      throw ApiException('Kode verifikasi harus 6 digit angka.');
-    } catch (_) {
-      if (otp.length == 6 && int.tryParse(otp) != null) {
-        return 'mock_reset_token_${DateTime.now().millisecondsSinceEpoch}';
-      }
-      throw ApiException('Kode verifikasi harus 6 digit angka.');
     }
-  }
 
   /// Reset kata sandi baru menggunakan reset_token dari verifikasi OTP.
   /// Backend: POST /api/v1/auth/password/reset
@@ -417,7 +405,6 @@ class TravelApi {
     required String password,
     required String passwordConfirmation,
   }) async {
-    try {
       final json = await client.post('/auth/password/reset', {
         'email': email,
         'reset_token': resetToken,
@@ -425,15 +412,6 @@ class TravelApi {
         'password_confirmation': passwordConfirmation,
       });
       return json['message'] as String? ?? 'Kata sandi berhasil diubah.';
-    } on ApiException catch (e) {
-      if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
-        rethrow;
-      }
-      // shortcut: offline fallback simulasi, hapus saat production
-      return 'Kata sandi berhasil diubah.';
-    } catch (_) {
-      return 'Kata sandi berhasil diubah.';
-    }
   }
 
   /// Memuat profil user terbaru dari `/auth/me`
@@ -543,8 +521,8 @@ class TravelApi {
     final json = await client.postWithHeaders(
       '/sos',
       payload,
-      {'Idempotency-Key': idempotencyKey},
-    );
+      {'Idempotency-Key': idempotencyKey,
+    });
     final data = (json['data'] ?? json) as Map<String, dynamic>;
     final replayed = json['replayed'];
     // Server menandai replay idempotensi di level atas. Teruskan agar UI bisa
@@ -643,12 +621,96 @@ class TravelApi {
 
   /// Backend: GET /api/v1/me/bookings — tiket milik akun aktif (tanpa seed).
   Future<List<Map<String, dynamic>>> myBookings() async {
-    try {
-      final json = await client.get('/me/bookings');
-      return (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? [];
-    } catch (_) {
-      return [];
+    final bookings = <Map<String, dynamic>>[];
+    var page = 1;
+    while (true) {
+      final response = await client.get('/me/bookings', query: {'page': page});
+      final rows =
+          (response['data'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+      bookings.addAll(rows);
+      final meta = (response['meta'] as Map?)?.cast<String, dynamic>();
+      final lastPage = (meta?['last_page'] as num?)?.toInt();
+      if (rows.isEmpty || lastPage == null || page >= lastPage) break;
+      page++;
     }
+    return bookings;
+  }
+
+  Future<Map<String, dynamic>> cancelBooking(
+    int bookingId, {
+    String? reason,
+  }) async {
+    final response = await client.post('/me/bookings/$bookingId/cancel', {
+      if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+    });
+    return {
+      'message': response['message'] as String? ?? 'Pemesanan dibatalkan.',
+      'data': (response['data'] as Map?)?.cast<String, dynamic>() ?? const {},
+    };
+  }
+
+  Future<List<Map<String, dynamic>>> favoritePackages() async {
+    final response = await client.get('/me/favorites');
+      return (response['data'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    }
+
+  Future<void> setPackageFavorite(String slug, {required bool favorite}) async {
+    if (favorite) {
+      await client.put('/me/favorites/$slug');
+    } else {
+      await client.delete('/me/favorites/$slug');
+    }
+  }
+
+  Future<Map<String, dynamic>> paymentInfo() async {
+    final response = await client.get('/payment-info');
+    return (response['data'] as Map?)?.cast<String, dynamic>() ?? const {};
+  }
+
+  Future<Map<String, dynamic>> startOnlinePayment(
+    int bookingId, {
+    String purpose = 'full',
+  }) async {
+    final response = await client.post(
+      '/me/bookings/$bookingId/online-payments',
+      {'purpose': purpose},
+    );
+    return (response['data'] as Map?)?.cast<String, dynamic>() ?? const {};
+  }
+
+  Future<Map<String, dynamic>> submitManualPayment({
+    required int bookingId,
+    required String method,
+    required String filePath,
+    required String filename,
+    required int amount,
+    required DateTime transferredAt,
+    String? bankName,
+    String? senderName,
+  }) async {
+    final response = await client.postMultipart(
+      '/me/bookings/$bookingId/payments',
+      field: 'proof',
+      filePath: filePath,
+      filename: filename,
+      fields: {
+        'method': method,
+        'amount': '$amount',
+        'transferred_at': transferredAt.toIso8601String().substring(0, 10),
+        if (bankName != null && bankName.isNotEmpty) 'bank_name': bankName,
+        if (senderName != null && senderName.isNotEmpty)
+          'sender_name': senderName,
+      },
+    );
+    return {
+      'message': response['message'] as String? ?? 'Bukti pembayaran terkirim.',
+      'data': (response['data'] as Map?)?.cast<String, dynamic>() ?? const {},
+    };
+  }
+
+  Future<Map<String, dynamic>> bookingTicket(int bookingId) async {
+    final response = await client.get('/bookings/$bookingId/ticket');
+    return (response['data'] as Map?)?.cast<String, dynamic>() ?? const {};
   }
 
   /// Backend: GET /api/v1/me/profile
@@ -679,7 +741,8 @@ class TravelApi {
   }
 
   /// Backend: PATCH /api/v1/me/profile
-  Future<Map<String, dynamic>> updateProfile(Map<String, dynamic> fields) async {
+  Future<Map<String, dynamic>> updateProfile(Map<String, dynamic> fields,
+  ) async {
     try {
       final json = await client.patch('/me/profile', fields);
       final data = (json['data'] ?? json) as Map<String, dynamic>;
@@ -715,7 +778,8 @@ class TravelApi {
   }
 
   /// Backend: GET /api/v1/admin/departure-groups
-  Future<List<Map<String, dynamic>>> getAdminDepartureGroups({String? month, int? packageId}) async {
+  Future<List<Map<String, dynamic>>> getAdminDepartureGroups({String? month, int? packageId,
+  }) async {
     final query = <String, String>{};
     if (month != null) query['month'] = month;
     if (packageId != null) query['package_id'] = packageId.toString();
@@ -746,7 +810,8 @@ class TravelApi {
       if (status != null && status.isNotEmpty) 'status': status,
       'page': ?page,
       'per_page': perPage,
-    });
+    },
+    );
     return (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
   }
 
@@ -760,14 +825,16 @@ class TravelApi {
   ) async {
     try {
       final json = await client
-          .get('/departure-groups/$departureGroupId/tracker');
+          .get('/departure-groups/$departureGroupId/tracker',
+      );
       final data = (json['data'] as Map<String, dynamic>?) ?? json;
       return TrackerFetchResult(TrackerFetchStatus.ok, data: data);
     } on ApiException catch (e) {
       final code = e.statusCode;
       if (code == null) {
         return TrackerFetchResult(TrackerFetchStatus.network,
-            message: e.message);
+            message: e.message,
+        );
       }
       final status = code == 401 || code == 403
           ? TrackerFetchStatus.unauthorized
@@ -778,9 +845,11 @@ class TravelApi {
     }
   }
 
-  Future<Map<String, dynamic>> getDepartureGroupTracker(int departureGroupId) async {
+  Future<Map<String, dynamic>> getDepartureGroupTracker(int departureGroupId,
+  ) async {
     try {
-      final json = await client.get('/departure-groups/$departureGroupId/tracker');
+      final json = await client.get('/departure-groups/$departureGroupId/tracker',
+      );
       return (json['data'] as Map<String, dynamic>?) ?? {};
     } catch (_) {
       return {};
@@ -840,7 +909,8 @@ class TravelApi {
   /// dan seluruh halaman diambil bila backend mengirim `meta.last_page`.
   /// Dipakai layar tracker muthawwif agar bisa membedakan "tidak ada grup"
   /// dari "request gagal" (yang harus memunculkan tombol coba lagi).
-  Future<List<Map<String, dynamic>>> getDeparturesStrict({String? month}) async {
+  Future<List<Map<String, dynamic>>> getDeparturesStrict({String? month,
+  }) async {
     final rows = <Map<String, dynamic>>[];
     var page = 1;
     while (true) {
@@ -889,10 +959,15 @@ class TravelApi {
   }
 
   /// Backend: GET /api/v1/jemaah (Role: admin & muthawwif)
-  Future<List<Map<String, dynamic>>> getMuthawwifJemaah({String? query, int? departureGroupId}) async {
+  Future<List<Map<String, dynamic>>> getMuthawwifJemaah({String? query, int? departureGroupId,
+  }) async {
     final queryParams = <String, String>{};
-    if (query != null && query.isNotEmpty) queryParams['q'] = query;
-    if (departureGroupId != null) queryParams['departure_group_id'] = departureGroupId.toString();
+    if (query != null && query.isNotEmpty) {
+      queryParams['q'] = query;
+    }
+    if (departureGroupId != null) {
+      queryParams['departure_group_id'] = departureGroupId.toString();
+    }
     final queryString = Uri(queryParameters: queryParams).query;
     final path = queryString.isEmpty ? '/jemaah' : '/jemaah?$queryString';
     try {
@@ -931,7 +1006,8 @@ class TravelApi {
   }
 
   /// Backend: POST /api/v1/documents/upload (multipart).
-  Future<Map<String, dynamic>> uploadDocument(String filePath, {required String filename, required String documentType}) async {
+  Future<Map<String, dynamic>> uploadDocument(String filePath, {required String filename, required String documentType,
+  }) async {
     final json = await client.postMultipart(
       '/documents/upload',
       field: 'document',

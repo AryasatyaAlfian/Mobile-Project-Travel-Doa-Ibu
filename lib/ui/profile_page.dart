@@ -95,7 +95,8 @@ class _ProfilePageState extends State<ProfilePage> {
   void _markAccommodationSeen() {
     final group = _departureGroup;
     if (group != null && group.accommodationUpdatedAt != null) {
-      AppStorage.instance.set('profile_seen_acc_${group.id}', DateTime.now().toIso8601String());
+      AppStorage.instance.set('profile_seen_acc_${group.id}', DateTime.now().toIso8601String(),
+      );
       if (mounted) setState(() {});
     }
   }
@@ -105,9 +106,7 @@ class _ProfilePageState extends State<ProfilePage> {
       context,
       SmoothPageRoute(
         page: ProfileLogoutPage(
-          api: widget.api,
-        ),
-      ),
+          api: widget.api)),
     );
 
     if (shouldLogout != true || !mounted) return;
@@ -251,13 +250,15 @@ class _ProfilePageState extends State<ProfilePage> {
                                       decoration: BoxDecoration(
                                         shape: BoxShape.circle,
                                         gradient: const LinearGradient(
-                                          colors: [Color(0xFFECC485), Color(0xFFD4A359)],
+                                          colors: [Color(0xFFECC485), Color(0xFFD4A359),
+                                            ],
                                           begin: Alignment.topLeft,
                                           end: Alignment.bottomRight,
                                         ),
                                         boxShadow: [
                                           BoxShadow(
-                                            color: _gold.withValues(alpha: 0.3),
+                                            color: _gold.withValues(alpha: 0.3,
+                                              ),
                                             blurRadius: 8,
                                             offset: const Offset(0, 3),
                                           ),
@@ -282,7 +283,8 @@ class _ProfilePageState extends State<ProfilePage> {
                                         decoration: BoxDecoration(
                                           color: _gold,
                                           shape: BoxShape.circle,
-                                          border: Border.all(color: Colors.white, width: 1.5),
+                                          border: Border.all(color: Colors.white, width: 1.5,
+                                            ),
                                         ),
                                         child: const Icon(
                                           Icons.camera_alt_rounded,
@@ -341,11 +343,13 @@ class _ProfilePageState extends State<ProfilePage> {
                                 },
                                 borderRadius: BorderRadius.circular(14),
                                 child: Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7,
+                                    ),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      const Icon(Icons.edit_rounded, size: 13, color: _ink),
+                                      const Icon(Icons.edit_rounded, size: 13, color: _ink,
+                                        ),
                                       const SizedBox(width: 5),
                                       Text(
                                         'Edit',
@@ -449,7 +453,9 @@ class _ProfilePageState extends State<ProfilePage> {
                             Navigator.push(
                               context,
                               SmoothPageRoute(
-                                page: const ProfileDigitalPaymentPage(),
+                                page: ProfileDigitalPaymentPage(
+                                    api: widget.api,
+                                  ),
                               ),
                             );
                           },
@@ -467,14 +473,18 @@ class _ProfilePageState extends State<ProfilePage> {
                           icon: Icons.badge_outlined,
                           title: 'Profil Jemaah',
                           subtitle: 'Identitas, rombongan, dan pembimbing',
-                          onTap: () => Navigator.push(context, SmoothPageRoute(page: JemaahProfileDetailPage(api: widget.api))),
+                          onTap: () => Navigator.push(context, SmoothPageRoute(page: JemaahProfileDetailPage(api: widget.api),
+                              ),
+                            ),
                         ),
                       if (!isStaff)
                         _buildMenuCard(
                           icon: Icons.folder_shared_outlined,
                           title: 'Dokumen Saya',
                           subtitle: 'Paspor, KTP, KK, dan pas foto',
-                          onTap: () => Navigator.push(context, SmoothPageRoute(page: DocumentsPage(api: widget.api))),
+                          onTap: () => Navigator.push(context, SmoothPageRoute(page: DocumentsPage(api: widget.api),
+                              ),
+                            ),
                         ),
                       if (!isStaff)
                         _buildMenuCard(
@@ -482,28 +492,37 @@ class _ProfilePageState extends State<ProfilePage> {
                           icon: Icons.flight_takeoff_rounded,
                           title: 'Visa & Keberangkatan',
                           subtitle: 'Status visa dan jadwal keberangkatan',
-                          onTap: () => Navigator.push(context, SmoothPageRoute(page: VisaDeparturePage(api: widget.api))),
+                          onTap: () => Navigator.push(context, SmoothPageRoute(page: VisaDeparturePage(api: widget.api),
+                              ),
+                            ),
                         ),
                       if (isStaff)
                         _buildMenuCard(
                           icon: Icons.support_agent_rounded,
                           title: 'Profil Staf/Muthawwif',
                           subtitle: 'Data profil dan grup bimbingan',
-                          onTap: () => Navigator.push(context, SmoothPageRoute(page: StaffProfilePage(api: widget.api))),
+                          onTap: () => Navigator.push(context, SmoothPageRoute(page: StaffProfilePage(api: widget.api),
+                              ),
+                            ),
                         ),
                       if (isStaff)
                         _buildMenuCard(
                           icon: Icons.history_rounded,
                           title: 'Riwayat Keberangkatan',
                           subtitle: 'Keberangkatan per bulan dan jemaahnya',
-                          onTap: () => Navigator.push(context, SmoothPageRoute(page: DepartureHistoryPage(api: widget.api))),
+                          onTap: () => Navigator.push(context, SmoothPageRoute(page: DepartureHistoryPage(api: widget.api),
+                              ),
+                            ),
                         ),
                       if (isStaff)
                         _buildMenuCard(
                           icon: Icons.groups_2_outlined,
                           title: 'Kelola Jemaah per Grup',
                           subtitle: 'Anggota grup, tracker, dan detail jemaah',
-                          onTap: () => Navigator.push(context, SmoothPageRoute(page: GroupManagementPage(api: widget.api, isAdmin: isRoleAdmin))),
+                          onTap: () => Navigator.push(context, SmoothPageRoute(page: GroupManagementPage(api: widget.api, isAdmin: isRoleAdmin,
+                                ),
+                              ),
+                            ),
                         ),
 
                     ],
@@ -569,8 +588,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         subtitle,
                         style: GoogleFonts.poppins(
                           fontSize: 11,
-                          color: _muted,
-                        ),
+                          color: _muted),
                       ),
                     ],
                   ),
@@ -579,10 +597,12 @@ class _ProfilePageState extends State<ProfilePage> {
                   const SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: _ink),
+                    child: CircularProgressIndicator(strokeWidth: 2, color: _ink,
+                    ),
                   )
                 else
-                  const Icon(Icons.chevron_right_rounded, color: _ink, size: 21),
+                  const Icon(Icons.chevron_right_rounded, color: _ink, size: 21,
+                  ),
               ],
             ),
           ),
@@ -674,7 +694,8 @@ class _ProfilePageState extends State<ProfilePage> {
                   color: _gold.withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(Icons.flight_takeoff_rounded, size: 18, color: _ink),
+                child: const Icon(Icons.flight_takeoff_rounded, size: 18, color: _ink,
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -694,8 +715,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         group.name,
                         style: GoogleFonts.poppins(
                           fontSize: 11,
-                          color: _muted,
-                        ),
+                          color: _muted),
                       ),
                   ],
                 ),
@@ -704,7 +724,8 @@ class _ProfilePageState extends State<ProfilePage> {
                 GestureDetector(
                   onTap: _markAccommodationSeen,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3,
+                    ),
                     decoration: BoxDecoration(
                       color: const Color(0xFFDCFCE7),
                       borderRadius: BorderRadius.circular(8),
@@ -713,7 +734,8 @@ class _ProfilePageState extends State<ProfilePage> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.sync_rounded, size: 12, color: Color(0xFF166534)),
+                        const Icon(Icons.sync_rounded, size: 12, color: Color(0xFF166534),
+                        ),
                         const SizedBox(width: 4),
                         Text(
                           'Diperbarui',
@@ -740,7 +762,8 @@ class _ProfilePageState extends State<ProfilePage> {
                     const SizedBox(width: 6),
                     Text(
                       'Maskapai',
-                      style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: _ink),
+                      style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: _ink,
+                      ),
                     ),
                   ],
                 ),
@@ -764,7 +787,8 @@ class _ProfilePageState extends State<ProfilePage> {
                     const SizedBox(width: 6),
                     Text(
                       'Hotel',
-                      style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: _ink),
+                      style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: _ink,
+                      ),
                     ),
                   ],
                 ),
