@@ -17,6 +17,7 @@ class AdminSosAlertDialog extends StatelessWidget {
     this.isMuthawwif = false,
     this.onDirections,
     this.api,
+    this.onUpdated,
   });
 
   final AdminSosAlert alert;
@@ -29,6 +30,10 @@ class AdminSosAlertDialog extends StatelessWidget {
   /// Bila diisi, popup menampilkan aksi penanganan (acknowledge/resolve)
   /// yang benar-benar memanggil backend.
   final TravelApi? api;
+
+  /// Dipanggil hanya setelah server mengonfirmasi status baru, agar layar
+  /// pemanggil me-refresh laporan dari server.
+  final VoidCallback? onUpdated;
 
   static const Color _red = Color(0xFFD32F2F);
   static const Color _gold = Color(0xFFECC485);
@@ -220,7 +225,12 @@ class AdminSosAlertDialog extends StatelessWidget {
                 ),
               ],
             ),
-            if (api != null) SosHandlingActions(api: api!, report: alert),
+            if (api != null)
+              SosHandlingActions(
+                api: api!,
+                report: alert,
+                onUpdated: onUpdated,
+              ),
             if (api != null)
               Align(
                 alignment: Alignment.centerRight,
@@ -228,7 +238,10 @@ class AdminSosAlertDialog extends StatelessWidget {
                   onPressed: () {
                     Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => SosListPage(api: api!),
+                        builder: (_) => SosListPage(
+                          api: api!,
+                          pollInterval: const Duration(seconds: 10),
+                        ),
                       ),
                     );
                   },

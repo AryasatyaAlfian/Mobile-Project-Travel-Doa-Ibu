@@ -65,7 +65,17 @@ void main() {
   });
 
   testWidgets('503 menampilkan status tidak tersedia, bukan jawaban', (tester) async {
-    final api = _api((_) async => _json({'message': 'Layanan sibuk'}, 503));
+    final api = _api((_) async => _json({
+          'data': {
+            'status': 'unavailable',
+            'message': 'Layanan sibuk',
+            'escalation': {
+              'available': true,
+              'reason': null,
+              'whatsapp': {'url': 'https://wa.me/6281234567890'},
+            },
+          }
+        }, 503));
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: AssistantPanel(api: api))));
     await tester.enterText(find.byType(TextField), 'Halo');
     await tester.pump();

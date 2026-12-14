@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -17,22 +18,69 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late TravelApi fakeApi;
+  late List<String> apiLog;
+  late bool cancelShouldFail;
+  late String sosStatus;
 
   setUp(() {
     TravelApi.currentUser = null;
     AppStorage.instance.clear();
+    apiLog = <String>[];
+    cancelShouldFail = false;
+    sosStatus = 'received';
     fakeApi = TravelApi(
       ApiClient(
         baseUrl: 'http://test.local/api',
         httpClient: MockClient((request) async {
+          apiLog.add('${request.method} ${request.url.path}');
           if (request.url.path.contains('/me/location/status')) {
             return http.Response('{"status":"success","data":{"state":"available"}}', 200);
           }
           if (request.url.path.contains('/me/location')) {
             return http.Response('{"status":"success","data":{"id":1}}', 200);
           }
+          if (request.url.path.endsWith('/me/sos/cancel')) {
+            if (cancelShouldFail) {
+              return http.Response('{"message":"server error"}', 500);
+            }
+            sosStatus = 'resolved';
+            return http.Response(
+              '{"message":"Panggilan darurat dibatalkan.","data":{"id":99,"status":"resolved","status_label":"Selesai ditangani"}}',
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
           if (request.url.path.contains('/me/sos')) {
             return http.Response('{"status":"success","data":{"sos_id":99}}', 200);
+          }
+          if (request.method == 'GET' && request.url.path.endsWith('/sos')) {
+            return http.Response(
+              jsonEncode({
+                'data': [
+                  {
+                    'id': 99,
+                    'status': sosStatus,
+                    'delivery': {'received_at': '2026-12-15T01:00:00+07:00'},
+                    'handling': {
+                      'acknowledged_at': null,
+                      'updates': sosStatus == 'resolved'
+                          ? [
+                              {
+                                'action': 'cancel',
+                                'from_status': 'received',
+                                'to_status': 'resolved',
+                                'note': 'Dibatalkan oleh jemaah.',
+                                'actor': {'id': 1, 'name': 'Zara', 'role': 'jemaah'},
+                              }
+                            ]
+                          : [],
+                    },
+                  }
+                ]
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
           }
           if (request.url.path.endsWith('/sos')) {
             return http.Response(
@@ -136,17 +184,68 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       expect(find.text('00:03'), findsOneWidget);
 
-      // Batalkan SOS
+      // Batalkan SOS: konfirmasi dulu, panggil POST /me/sos/cancel sekali,
+      // lalu sinkron GET /sos. Status "Dibatalkan oleh jemaah" berasal dari
+      // handling.updates[], bukan dari resolved belaka.
+      // Timer SOS berjalan periodik: jangan pumpAndSettle selama overlay aktif.
       final cancelBtn = find.text('Batalkan');
       expect(cancelBtn, findsOneWidget);
       await tester.tap(cancelBtn);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Batalkan panggilan SOS?'), findsOneWidget);
 
-      // Mode SOS dinonaktifkan
+      // Pilih Tidak -> nol request cancel.
+      await tester.tap(find.text('Tidak'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(apiLog.where((e) => e.contains('/me/sos/cancel')), isEmpty);
+      expect(find.text('SOS TERKIRIM'), findsOneWidget);
+
+      await tester.tap(cancelBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Ya, batalkan'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        apiLog.where((e) => e == 'POST /api/me/sos/cancel').length,
+        1,
+      );
+      expect(
+        apiLog.where((e) => e.startsWith('GET ') && e.endsWith('/sos')),
+        isNotEmpty,
+      );
       expect(find.text('SOS TERKIRIM'), findsNothing);
-      expect(find.text('SOS'), findsOneWidget);
-      expect(find.textContaining('Panggilan Darurat Dibatalkan'), findsOneWidget);
+      expect(find.textContaining('Panggilan darurat dibatalkan.'), findsOneWidget);
+      expect(find.textContaining('Dibatalkan oleh jemaah'), findsOneWidget);
+      expect(find.textContaining('Ditanggapi petugas'), findsNothing);
+    });
+
+    testWidgets('SOS cancel gagal: laporan tetap aktif, tidak ada state palsu',
+        (tester) async {
+      setupScreen(tester);
+      cancelShouldFail = true;
+      await tester.pumpWidget(createWidgetUnderTest(MapsPage(api: fakeApi)));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('SOS'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('SOS TERKIRIM'), findsOneWidget);
+
+      await tester.tap(find.text('Batalkan'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Ya, batalkan'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('SOS TERKIRIM'), findsOneWidget);
+      expect(find.textContaining('Pembatalan SOS gagal'), findsOneWidget);
+      expect(find.textContaining('Dibatalkan oleh jemaah'), findsNothing);
     });
 
     testWidgets('SOS gagal terkirim: banner jujur BELUM TERKIRIM dan bisa dicoba lagi',

@@ -31,6 +31,7 @@ class _MuthawwifShellPageState extends State<MuthawwifShellPage> {
   int _selectedTabIndex = 0; // 0: Home, 1: Maps, 2: Profile
   late final SosNotificationWatcher _sosWatcher;
   AdminSosAlert? _pendingAlert;
+  int _mapsRefreshToken = 0;
 
   static const Color _ink = Color(0xFF1F1F1F);
 
@@ -74,6 +75,9 @@ class _MuthawwifShellPageState extends State<MuthawwifShellPage> {
         alert: alert,
         isMuthawwif: true,
         api: widget.api,
+        onUpdated: () {
+          if (mounted) setState(() => _mapsRefreshToken++);
+        },
         onViewLocation: () {
           Navigator.of(ctx).pop();
           setState(() {
@@ -123,6 +127,7 @@ class _MuthawwifShellPageState extends State<MuthawwifShellPage> {
               MuthawwifMapsPage(
                 api: widget.api,
                 initialAlert: _pendingAlert,
+                refreshToken: _mapsRefreshToken,
               ),
               ProfilePage(
                 api: widget.api,

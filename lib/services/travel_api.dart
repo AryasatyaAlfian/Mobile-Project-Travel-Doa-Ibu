@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../core/api_client.dart';
 import '../core/storage/app_storage.dart';
 import '../models/models.dart';
+import 'assistant_memory.dart';
 
 /// Status hasil `GET /me/tracker`.
 ///
@@ -46,6 +47,24 @@ class TrackerFetchResult {
 }
 
 enum TrackerStatus { ok, empty, unauthorized, network, server }
+
+/// Hasil permintaan pembatalan SOS lewat server (`POST /me/sos/cancel`).
+///
+/// Endpoint membatalkan laporan aktif terbaru milik pelapor tanpa parameter id.
+/// `data: null` berarti tidak ada laporan aktif (`none`), bukan sukses diam-diam.
+enum SosCancelStatus { cancelled, none, rejected, failed }
+
+class SosCancelOutcome {
+  const SosCancelOutcome(this.status, {this.message = '', this.report});
+
+  final SosCancelStatus status;
+  final String message;
+  final Map<String, dynamic>? report;
+
+  bool get isCancelled => status == SosCancelStatus.cancelled;
+  int? get reportId => (report?['id'] as num?)?.toInt();
+  String? get reportStatus => report?['status'] as String?;
+}
 
 /// Hasil terklasifikasi dari [TravelApi.getTracker].
 class TrackerResult {
@@ -287,6 +306,8 @@ class TravelApi {
     });
     client.token = json['token'] as String;
     final user = AppUser.fromJson(json['user'] as Map<String, dynamic>);
+    // Login baru / ganti akun: jangan bawa conversation_id akun sebelumnya.
+    AssistantConversationMemory.shared.clearAll();
     currentUser = user;
     await AppStorage.instance.flush();
     return user;
@@ -313,6 +334,7 @@ class TravelApi {
       throw ApiException('Respons autentikasi server tidak valid. Silakan coba lagi.');
     }
     client.token = token;
+    AssistantConversationMemory.shared.clearAll();
     currentUser = user;
     await AppStorage.instance.flush();
     return user;
@@ -335,6 +357,8 @@ class TravelApi {
     });
     client.token = json['token'] as String;
     final user = AppUser.fromJson(json['user'] as Map<String, dynamic>);
+    // Registrasi = sesi akun baru: bersihkan state percakapan lama.
+    AssistantConversationMemory.shared.clearAll();
     currentUser = user;
     await AppStorage.instance.flush();
     return user;
@@ -344,6 +368,9 @@ class TravelApi {
     final prevToken = client.token;
     client.token = null;
     currentUser = null;
+    // conversation_id asisten adalah state perangkat; jangan tertinggal
+    // setelah logout / pergantian akun.
+    AssistantConversationMemory.shared.clearAll();
     if (prevToken != null && prevToken.isNotEmpty) {
       try {
         await client.post('/auth/logout');
@@ -812,6 +839,88 @@ class TravelApi {
     int? page,
     int perPage = 20,
   }) => getSosReports(status: status, page: page, perPage: perPage);
+
+  /// Backend: GET /api/v1/sos/{id} — detail laporan (policy sama dengan daftar).
+  Future<Map<String, dynamic>> getSosReport(int sosReportId) async {
+    final json = await client.get('/sos/$sosReportId');
+    return (json['data'] as Map?)?.cast<String, dynamic>() ?? json;
+  }
+
+  /// Pembatalan SOS oleh jemaah: `POST /api/v1/me/sos/cancel`.
+  ///
+  /// Kontrak backend 80bf908 (`FieldSafetyController::cancelSos`,
+  /// `SosService::cancelByReporter`): tanpa parameter/body, membatalkan laporan
+  /// aktif TERBARU milik pelapor (`status != resolved`), membuat update
+  /// `action: cancel` + catatan "Dibatalkan oleh jemaah", dan mengembalikan
+  /// `data: {id, status: resolved, status_label}`. Bila tidak ada laporan
+  /// aktif → 200 `data: null`. Id laporan dicocokkan pemanggil dengan laporan
+  /// lokal lalu sinkron via `GET /sos`.
+  Future<SosCancelOutcome> cancelActiveSos() async {
+    try {
+      final json = await client.post('/me/sos/cancel');
+      final message = (json['message'] as String?)?.trim() ?? '';
+      final data = json['data'];
+      if (data == null) {
+        return SosCancelOutcome(
+          SosCancelStatus.none,
+          message: message.isEmpty
+              ? 'Tidak ada SOS aktif untuk dibatalkan.'
+              : message,
+        );
+      }
+      if (data is! Map) {
+        return const SosCancelOutcome(
+          SosCancelStatus.failed,
+          message: 'Respons pembatalan SOS dari server tidak valid.',
+        );
+      }
+      final report = data.cast<String, dynamic>();
+      final id = (report['id'] as num?)?.toInt();
+      if (id == null || id <= 0) {
+        return const SosCancelOutcome(
+          SosCancelStatus.failed,
+          message: 'Respons pembatalan SOS tidak memuat id laporan.',
+        );
+      }
+      return SosCancelOutcome(
+        SosCancelStatus.cancelled,
+        message: message.isEmpty ? 'Panggilan darurat dibatalkan.' : message,
+        report: report,
+      );
+    } on ApiException catch (e) {
+      switch (e.statusCode) {
+        case 401:
+          return const SosCancelOutcome(
+            SosCancelStatus.failed,
+            message: 'Sesi berakhir. Masuk ulang lalu coba batalkan kembali.',
+          );
+        case 403:
+          return const SosCancelOutcome(
+            SosCancelStatus.rejected,
+            message: 'Akun ini tidak berhak membatalkan SOS.',
+          );
+        case 422:
+          return SosCancelOutcome(
+            SosCancelStatus.rejected,
+            message: e.message.trim().isEmpty
+                ? 'Pembatalan SOS tidak dapat diproses.'
+                : e.message.trim(),
+          );
+        default:
+          return SosCancelOutcome(
+            SosCancelStatus.failed,
+            message: e.statusCode == null
+                ? 'Pembatalan SOS gagal. Periksa koneksi lalu coba lagi.'
+                : 'Pembatalan SOS gagal (${e.statusCode}). Coba lagi.',
+          );
+      }
+    } catch (_) {
+      return const SosCancelOutcome(
+        SosCancelStatus.failed,
+        message: 'Pembatalan SOS gagal. Periksa koneksi lalu coba lagi.',
+      );
+    }
+  }
 
   /// Backend: GET /api/v1/muthawwif
   Future<List<Map<String, dynamic>>> getMuthawwifList() async {

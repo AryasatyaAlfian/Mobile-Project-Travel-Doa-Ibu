@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 
 import 'package:mobile_project_doa_ibu/core/api_client.dart';
 import 'package:mobile_project_doa_ibu/core/storage/app_storage.dart';
+import 'package:mobile_project_doa_ibu/core/uuid.dart';
 import 'package:mobile_project_doa_ibu/services/sos_intent.dart';
 import 'package:mobile_project_doa_ibu/services/travel_api.dart';
 
@@ -79,6 +80,54 @@ void main() {
     final sender = SosSender(api, store: SosIntentStore(storage));
     await sender.send(userId: 3, message: 'x', latitude: 1, longitude: 2);
     expect(SosIntentStore(storage).load(3), isNull);
+  });
+
+  test('dua intent baru memakai UUID v4 berbeda; retry memakai key+payload identik',
+      () async {
+    final storage = MemoryStorage();
+    final keys = <String>[];
+    final bodies = <String>[];
+    var failNext = false;
+    final api = _api((req) async {
+      keys.add(req.headers['Idempotency-Key'] ?? '');
+      bodies.add(req.body);
+      if (failNext) {
+        failNext = false;
+        throw Exception('offline');
+      }
+      return _ok();
+    });
+    final sender = SosSender(api, store: SosIntentStore(storage));
+
+    final first = await sender.send(
+      userId: 7,
+      message: 'A',
+      latitude: 1,
+      longitude: 2,
+    );
+    expect(first.isSuccess, isTrue);
+    expect(keys.single, matches(uuidV4Pattern));
+
+    failNext = true;
+    final failed = await sender.send(
+      userId: 7,
+      message: 'B',
+      latitude: 3,
+      longitude: 4,
+    );
+    expect(failed.isSuccess, isFalse);
+    final retried = await sender.send(
+      userId: 7,
+      message: 'pesan baru tidak boleh dipakai saat retry',
+      latitude: 9,
+      longitude: 9,
+    );
+    expect(retried.isSuccess, isTrue);
+    expect(keys.length, 3);
+    expect(keys[1], matches(uuidV4Pattern));
+    expect(keys[1], keys[2]);
+    expect(keys[0], isNot(keys[1]));
+    expect(bodies[1], bodies[2]);
   });
 
   test('422 menghapus intent (payload tidak akan valid)', () async {

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../core/coordinates.dart';
+import '../models/admin_tracking_models.dart';
 import '../services/sos_intent.dart';
 import '../services/travel_api.dart';
 import '../services/location_tracking_service.dart';
@@ -101,6 +102,12 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
   int _sosDurationSeconds = 0;
   bool _sosSending = false;
   SosDeliveryPhase? _sosDeliveryPhase;
+
+  /// Identitas & status laporan dari respons server (dipakai untuk sinkronisasi
+  /// status dan pembatalan fail-closed — tidak pernah dikarang lokal).
+  int? _sosReportId;
+  String? _sosServerStatus;
+  bool _sosCancelling = false;
   double? _deviceAccuracyM;
   bool _isSendingLocation = false;
 
@@ -531,6 +538,8 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
       _sosDurationSeconds = 0;
       _sosSending = true;
       _sosDeliveryPhase = SosDeliveryPhase.sending;
+      _sosReportId = null;
+      _sosServerStatus = null;
     });
 
     _sosTimer?.cancel();
@@ -554,6 +563,11 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
       message: 'Panggilan Darurat Jemaah Lapangan - Mohon Bantuan Mutawwif Segera!',
     );
     if (!outcome.isSuccess) {
+      if (outcome.status == SosSendStatus.conflict) {
+        // Baca alasan konflik lalu sinkronkan keadaan server via GET /sos.
+        // Intent + UUID tetap disimpan untuk retry identik (tidak diganti).
+        await _syncSosFromServer(cancelledId: null);
+      }
       if (!mounted) return;
       setState(() {
         _sosSending = false;
@@ -566,9 +580,12 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
       return;
     }
     if (!mounted) return;
+    final report = outcome.report;
     setState(() {
       _sosSending = false;
       _sosDeliveryPhase = SosDeliveryPhase.sent;
+      _sosReportId = (report?['id'] as num?)?.toInt();
+      _sosServerStatus = report?['status'] as String? ?? 'received';
     });
     _showSosSnack(
       coords == null
@@ -578,26 +595,139 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     );
   }
 
-  void _cancelSos() {
+  /// Konfirmasi eksplisit sebelum membatalkan laporan di server.
+  Future<bool> _confirmCancelSos() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Batalkan panggilan SOS?'),
+        content: const Text(
+          'Laporan SOS aktif terakhir Anda akan ditutup di server. '
+          'Tindakan ini tidak bisa dibatalkan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Tidak'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFB3261E),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Ya, batalkan'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  /// Pembatalan SOS lewat server: `POST /me/sos/cancel` (laporan aktif
+  /// terbaru milik pelapor, tanpa parameter id). Setelah berhasil, id dari
+  /// `data.id` dicocokkan lalu status disinkronkan lewat `GET /sos`.
+  Future<void> _cancelSos() async {
+    if (_sosSending || _sosCancelling) return;
+    final api = widget.api;
+    if (api == null) {
+      _showSosSnack(
+        'Pembatalan SOS gagal: koneksi API tidak tersedia.',
+        background: const Color(0xFFB3261E),
+      );
+      return;
+    }
+    if (!await _confirmCancelSos()) return;
+    if (!mounted) return;
+    setState(() => _sosCancelling = true);
+    final outcome = await api.cancelActiveSos();
+    if (!mounted) return;
+    setState(() => _sosCancelling = false);
+
+    if (outcome.status == SosCancelStatus.none) {
+      // Server berkata tidak ada laporan aktif: sinkronkan tampilan dari
+      // GET /sos; jangan mengklaim laporan ini dibatalkan.
+      final synced = await _syncSosFromServer(cancelledId: null);
+      if (!mounted) return;
+      if (synced.noActive) {
+        _closeSosOverlay();
+      }
+      _showSosSnack(
+        outcome.message,
+        background: const Color(0xFF64748B),
+      );
+      return;
+    }
+    if (!outcome.isCancelled) {
+      _showSosSnack(outcome.message, background: const Color(0xFFB3261E));
+      return;
+    }
+
+    final cancelledId = outcome.reportId;
+    final synced = await _syncSosFromServer(cancelledId: cancelledId);
+    if (!mounted) return;
+    final label = synced.label;
+    final ours = _sosReportId == null || cancelledId == _sosReportId;
+    if (ours) {
+      _closeSosOverlay();
+    }
+    final detail = label == null ? '' : ' Status: $label.';
+    if (!ours) {
+      _showSosSnack(
+        'Laporan aktif terakhir (#$cancelledId) dibatalkan di server, '
+        'bukan laporan yang sedang tampil (#$_sosReportId).$detail',
+        background: const Color(0xFFB3261E),
+      );
+      return;
+    }
+    _showSosSnack(
+      '${outcome.message}$detail',
+      background: _red,
+    );
+  }
+
+  void _closeSosOverlay() {
     _sosTimer?.cancel();
     setState(() {
       _isSosActive = false;
       _sosDurationSeconds = 0;
       _sosSending = false;
       _sosDeliveryPhase = null;
+      _sosReportId = null;
+      _sosServerStatus = null;
     });
+  }
 
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Panggilan Darurat Dibatalkan.',
-          style: GoogleFonts.poppins(fontSize: 13),
-        ),
-        backgroundColor: const Color(0xFF64748B),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+  /// Ambil ulang `GET /sos` setelah cancel dan kembalikan label status
+  /// laporan yang dibatalkan (dari `handling.updates[]`, bukan asumsi).
+  Future<({String? label, bool noActive})> _syncSosFromServer(
+      {required int? cancelledId}) async {
+    const ({String? label, bool noActive}) empty =
+        (label: null, noActive: false);
+    final api = widget.api;
+    if (api == null) return empty;
+    List<Map<String, dynamic>> reports;
+    try {
+      reports = await api.getSosReports();
+    } catch (_) {
+      return empty;
+    }
+    if (!mounted) return empty;
+    Map<String, dynamic>? matched;
+    var hasActive = false;
+    for (final row in reports) {
+      final id = (row['id'] as num?)?.toInt();
+      if (cancelledId != null && id == cancelledId) matched = row;
+      final st = row['status'];
+      if (st is String && st != 'resolved') hasActive = true;
+    }
+    if (matched != null) {
+      final alert = AdminSosAlert.fromJson(matched);
+      if (cancelledId == _sosReportId || _sosReportId == null) {
+        setState(() => _sosServerStatus = alert.status);
+      }
+      return (label: sosReportStatusLabel(alert), noActive: false);
+    }
+    return (label: null, noActive: !hasActive);
   }
 
   Future<void> _handleCheckIn() async {
@@ -1147,7 +1277,9 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
                                   : _sosDeliveryPhase ==
                                           SosDeliveryPhase.sending
                                       ? 'Mengirim laporan ke server...'
-                                      : 'Menunggu respon mutawwif...',
+                                      : _sosServerStatus != null
+                                          ? sosStatusLabel(_sosServerStatus!)
+                                          : 'Menunggu respon mutawwif...',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: GoogleFonts.poppins(
@@ -1168,7 +1300,7 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
                             borderRadius: BorderRadius.circular(20),
                           ),
                         ),
-                        onPressed: _cancelSos,
+                        onPressed: () => _cancelSos(),
                         child: Text(
                           'Batalkan',
                           style: GoogleFonts.poppins(

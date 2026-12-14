@@ -53,7 +53,7 @@ class AssistantApi {
     );
   }
 
-  Future<AssistantReply> ask(String message) async {
+  Future<AssistantReply> ask(String message, {String? conversationId}) async {
     final text = message.trim();
     if (text.isEmpty) {
       throw const AssistantInputException('Pertanyaan masih kosong.');
@@ -63,15 +63,31 @@ class AssistantApi {
         'Pertanyaan terlalu panjang (maksimum 1000 karakter).',
       );
     }
+    final cid = conversationId?.trim();
     if (qaFixture) return _fixtureReply(text);
     try {
-      // Kontrak stateless: HANYA pertanyaan saat ini yang dikirim. Profil,
-      // dokumen, NIK/paspor, lokasi, dan data SOS tidak pernah ikut.
-      final res = await _client.post('/assistant/chat', {'message': text});
+      // Kontrak backend: hanya `message` (+ `conversation_id` UUID bila
+      // melanjutkan sesi). Profil, dokumen, NIK/paspor, GPS/SOS, dan riwayat
+      // lokal tidak pernah dikirim — memori ada di server per sesi.
+      final body = <String, dynamic>{
+        'message': text,
+        if (cid != null && cid.isNotEmpty) 'conversation_id': cid,
+      };
+      final res = await _client.post('/assistant/chat', body);
       final data = (res['data'] as Map?)?.cast<String, dynamic>() ?? res;
       return AssistantReply.fromJson(data);
     } on ApiException catch (e) {
       if (e.statusCode == 503) {
+        // 503 dari backend tetap membawa `data` lengkap (status unavailable,
+        // conversation_id, escalation, redacted[]). Pakai bila berbentuk
+        // kontrak; bila proxy/HTML, jatuh ke pesan aman tanpa eskalasi palsu.
+        final data = e.data;
+        if (data != null) {
+          final parsed = AssistantReply.fromJson(data);
+          if (parsed.statusRecognized && parsed.status == AssistantStatus.unavailable) {
+            return parsed;
+          }
+        }
         final serverMessage = e.message.trim();
         return AssistantReply(
           status: AssistantStatus.unavailable,
@@ -79,10 +95,46 @@ class AssistantApi {
                   serverMessage == 'Terjadi kesalahan (503).'
               ? AssistantReply.unavailableFallback.message
               : serverMessage,
-          escalation: true,
+          // Jangan membuka eskalasi hanya dari kode HTTP: tanpa payload
+          // kontrak yang membawa kontak, tombol WhatsApp tidak ditawarkan.
           reason: e.errorCode,
         );
       }
+      throw _serviceError(e);
+    }
+  }
+
+  /// `GET /api/v1/assistant/conversations` — daftar sesi milik akun (paginasi).
+  Future<AssistantConversationPage> listConversations({
+    int page = 1,
+    int perPage = 20,
+  }) async {
+    try {
+      final res = await _client.get(
+        '/assistant/conversations',
+        query: {'page': page, 'per_page': perPage},
+      );
+      return AssistantConversationPage.fromJson(res);
+    } on ApiException catch (e) {
+      throw _serviceError(e);
+    }
+  }
+
+  /// `GET /api/v1/assistant/conversations/{id}` — buka kembali sesi lama.
+  /// 404 (tidak ada / milik akun lain) dikembalikan sebagai `null` agar UI
+  /// bisa menghapus id tersimpan dan berkata jujur, bukan menampilkan error
+  /// jaringan.
+  Future<AssistantConversationDetail?> getConversation(String id) async {
+    final cid = id.trim();
+    if (cid.isEmpty) return null;
+    try {
+      final res = await _client.get(
+        '/assistant/conversations/${Uri.encodeComponent(cid)}',
+      );
+      final data = (res['data'] as Map?)?.cast<String, dynamic>() ?? res;
+      return AssistantConversationDetail.fromJson(data);
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) return null;
       throw _serviceError(e);
     }
   }
@@ -104,6 +156,11 @@ class AssistantApi {
           'Akun ini tidak memiliki akses ke Asisten AI.',
           statusCode: 403,
         );
+      case 404:
+        return const AssistantServiceException(
+          'Sesi percakapan tidak ditemukan. Mulai percakapan baru.',
+          statusCode: 404,
+        );
       case 408:
         return const AssistantServiceException(
           'Server tidak merespons. Coba lagi.',
@@ -111,9 +168,12 @@ class AssistantApi {
         );
       case 422:
         final fieldErrors = e.errors['message'];
+        final cidErrors = e.errors['conversation_id'];
         final validation = fieldErrors != null && fieldErrors.isNotEmpty
             ? fieldErrors.first
-            : e.message;
+            : (cidErrors != null && cidErrors.isNotEmpty
+                ? cidErrors.first
+                : e.message);
         return AssistantServiceException(validation, statusCode: 422);
       case 429:
         final wait = e.retryAfterSeconds;

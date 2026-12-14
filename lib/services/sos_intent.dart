@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../core/api_client.dart';
 import '../core/storage/app_storage.dart';
+import '../core/uuid.dart';
 import 'travel_api.dart';
 
 /// Satu niat SOS yang sudah dikirim (atau sedang dikirim) dan belum dipastikan
@@ -133,8 +134,7 @@ class SosSender {
   final TravelApi _api;
   final SosIntentStore _store;
 
-  static String newKey() =>
-      'sos-${DateTime.now().toUtc().microsecondsSinceEpoch}-${DateTime.now().microsecond}';
+  static String newKey() => generateUuidV4();
 
   /// Intent yang belum terkonfirmasi terkirim untuk [userId], bila ada.
   SosIntent? pendingFor(int userId) => _store.load(userId);

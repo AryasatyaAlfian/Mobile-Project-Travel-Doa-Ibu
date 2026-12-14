@@ -7,6 +7,7 @@ import '../../models/assistant_models.dart';
 import '../../models/models.dart';
 import '../../models/muthawwif_contact_info.dart';
 import '../../services/assistant_api.dart';
+import '../../services/assistant_memory.dart';
 import '../../services/travel_api.dart';
 import '../../services/whatsapp_contact_service.dart';
 import 'assistant_controller.dart';
@@ -35,6 +36,10 @@ Future<void> showAssistantPanel(
         api: api,
         userName: userName,
         onViewPackages: onViewPackages,
+        // Backend 80bf908 menyimpan memori sesi di server (`conversation_id`).
+        // Klien hanya menyimpan id sesi per user; riwayat tidak diduplikasi.
+        memory: AssistantConversationMemory.shared,
+        conversationUserId: TravelApi.currentUser?.id,
       ),
     ),
   );
@@ -44,12 +49,14 @@ class _ChatMessage {
   const _ChatMessage.user(this.text)
       : fromUser = true,
         tone = null,
+        redacted = const [],
         cards = const [],
         showCta = false;
 
   const _ChatMessage.assistant(
     this.text, {
     this.tone,
+    this.redacted = const [],
     this.showCta = false,
   })  : fromUser = false,
         cards = const [];
@@ -57,12 +64,16 @@ class _ChatMessage {
   const _ChatMessage.cards(this.cards)
       : fromUser = false,
         tone = null,
+        redacted = const [],
         text = '',
         showCta = false;
 
   final String text;
   final bool fromUser;
   final AssistantStatus? tone;
+
+  /// Kategori data pribadi yang disamarkan backend (`List<String>`).
+  final List<String> redacted;
   final List<TravelPackage> cards;
   final bool showCta;
 }
@@ -73,11 +84,20 @@ class AssistantPanel extends StatefulWidget {
     required this.api,
     this.userName,
     this.onViewPackages,
+    this.memory,
+    this.conversationUserId,
   });
 
   final TravelApi api;
   final String? userName;
   final VoidCallback? onViewPackages;
+
+  /// Memori percakapan opsional. Bila null, panel memakai memori baru
+  /// (berguna untuk test yang berdiri sendiri).
+  final AssistantConversationMemory? memory;
+
+  /// Pemilik percakapan; default mengikuti akun yang sedang login.
+  final int? conversationUserId;
 
   @override
   State<AssistantPanel> createState() => _AssistantPanelState();
@@ -85,22 +105,124 @@ class AssistantPanel extends StatefulWidget {
 
 class _AssistantPanelState extends State<AssistantPanel>
     with WidgetsBindingObserver {
-  late final AssistantController _controller =
-      AssistantController(AssistantApi(widget.api.client));
+  late final AssistantController _controller;
   final TextEditingController _input = TextEditingController();
   final ScrollController _scroll = ScrollController();
   final FocusNode _inputFocus = FocusNode();
   final List<_ChatMessage> _messages = [];
   final Set<String> _asked = {};
 
+  late final AssistantConversationMemory _memory =
+      widget.memory ?? AssistantConversationMemory();
+  late final int _memoryUserId =
+      widget.conversationUserId ?? TravelApi.currentUser?.id ?? 0;
+
   String? _contactNote;
   int _cardSeq = 0;
+  bool _loadingHistory = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _inputFocus.addListener(_onFocusChanged);
+    final saved = _memory.conversationIdFor(_memoryUserId);
+    _controller = AssistantController(
+      AssistantApi(widget.api.client),
+      conversationId: saved,
+    );
+    if (saved != null && saved.isNotEmpty) {
+      _loadSavedConversation(saved);
+    }
+  }
+
+  /// Muat riwayat dari server untuk `conversation_id` tersimpan. Tidak ada
+  /// salinan transkrip di perangkat: server adalah sumber riwayat.
+  Future<void> _loadSavedConversation(String id) async {
+    _loadingHistory = true;
+    try {
+      final detail = await _controller.openConversation(id);
+      if (!mounted) return;
+      if (detail == null) {
+        _memory.setConversationId(_memoryUserId, null);
+        setState(() {
+          _loadingHistory = false;
+          _contactNote = 'Sesi percakapan sebelumnya tidak ditemukan. '
+              'Mulai percakapan baru.';
+        });
+        return;
+      }
+      _applyConversationDetail(detail);
+    } on AssistantServiceException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingHistory = false;
+        _contactNote = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loadingHistory = false;
+        _contactNote = 'Riwayat percakapan belum bisa dimuat. '
+            'Periksa koneksi lalu coba lagi.';
+      });
+    }
+  }
+
+  void _applyConversationDetail(AssistantConversationDetail detail) {
+    setState(() {
+      _messages.clear();
+      _asked.clear();
+      for (final m in detail.messages) {
+        if (m.isUser) {
+          _messages.add(_ChatMessage.user(m.content));
+          _asked.add(m.content);
+        } else {
+          final text = m.content.trim();
+          _messages.add(_ChatMessage.assistant(
+            text.isEmpty ? _statusText(m.tone ?? AssistantStatus.answered) : text,
+            tone: m.tone,
+          ));
+        }
+      }
+      _loadingHistory = false;
+      _contactNote = null;
+    });
+    _persistConversationId();
+    _scrollDown(animate: false);
+  }
+
+  /// Simpan id sesi terakhir per user (bukan transkrip).
+  void _persistConversationId() {
+    _memory.setConversationId(_memoryUserId, _controller.conversationId);
+  }
+
+  Future<void> _openConversationById(String id) async {
+    try {
+      final detail = await _controller.openConversation(id);
+      if (!mounted) return;
+      if (detail == null) {
+        _memory.setConversationId(_memoryUserId, null);
+        setState(() => _contactNote =
+            'Sesi percakapan tidak ditemukan. Mulai percakapan baru.');
+        return;
+      }
+      _applyConversationDetail(detail);
+    } on AssistantServiceException catch (e) {
+      if (!mounted) return;
+      setState(() => _contactNote = e.message);
+    }
+  }
+
+  void _startNewConversation() {
+    _controller.startNewConversation();
+    _memory.setConversationId(_memoryUserId, null);
+    setState(() {
+      _messages.clear();
+      _asked.clear();
+      _contactNote = null;
+      _loadingHistory = false;
+    });
   }
 
   void _onFocusChanged() {
@@ -137,10 +259,12 @@ class _AssistantPanelState extends State<AssistantPanel>
     await _controller.ask(text);
     if (!mounted) return;
     final reply = _controller.reply;
+    _persistConversationId();
     setState(() {
       if (reply != null && reply.hasAnswer) {
         _messages.add(_ChatMessage.assistant(
           reply.answer!,
+          redacted: reply.redacted,
           showCta: widget.onViewPackages != null &&
               reply.sources.any((s) => s.isPackage),
         ));
@@ -152,16 +276,19 @@ class _AssistantPanelState extends State<AssistantPanel>
       } else if (reply != null) {
         // `answered` tanpa teks bukan jawaban resmi (lihat `hasAnswer`): jangan
         // biarkan bubble kosong, tampilkan sebagai layanan tidak tersedia.
+        // `escalated` dengan answer == message tetap satu bubble (primaryText).
         final tone = reply.status == AssistantStatus.answered
             ? AssistantStatus.unavailable
             : reply.status;
-        final message = reply.message?.trim() ?? '';
+        final message = reply.primaryText ?? '';
         _messages.add(_ChatMessage.assistant(
           message.isEmpty ? _statusText(tone) : message,
           tone: tone,
+          redacted: reply.redacted,
         ));
       }
     });
+    _persistConversationId();
     _scrollDown();
     if (reply != null && reply.hasAnswer) await _loadCards(reply);
   }
@@ -200,6 +327,10 @@ class _AssistantPanelState extends State<AssistantPanel>
         return 'Pertanyaan ini di luar cakupan layanan.';
       case AssistantStatus.unavailable:
         return 'Layanan asisten sedang tidak tersedia. Coba lagi nanti.';
+      case AssistantStatus.escalated:
+        return 'Pertanyaan Anda diteruskan ke muthawwif untuk ditindaklanjuti.';
+      case AssistantStatus.refused:
+        return 'Asisten tidak dapat menjawab pertanyaan ini.';
       case AssistantStatus.answered:
         return '';
     }
@@ -226,6 +357,23 @@ class _AssistantPanelState extends State<AssistantPanel>
 
   Future<void> _openWhatsApp() async {
     final service = WhatsAppContactService(widget.api.client, opener: _launch);
+    // Status `escalated`/kontak objek sudah membawa kontak terdaftar:
+    // buka langsung tanpa request tambahan, dan tetap tanpa teks otomatis.
+    final reply = _controller.reply;
+    final directUri = reply?.muthawwifWhatsappUri;
+    if (directUri != null) {
+      final opened = await service.openWhatsApp(MuthawwifContactInfo(
+        available: true,
+        whatsappUrl: directUri.toString(),
+        muthawwifName: reply?.escalationInfo.muthawwifName,
+        message: reply?.escalationInfo.reason,
+      ));
+      if (!mounted) return;
+      setState(() => _contactNote = opened
+          ? 'Membuka WhatsApp muthawwif. Tidak ada pesan yang dikirim otomatis.'
+          : 'WhatsApp tidak bisa dibuka di perangkat ini.');
+      return;
+    }
     MuthawwifContactInfo? info;
     try {
       info = await service.fetch();
@@ -256,6 +404,21 @@ class _AssistantPanelState extends State<AssistantPanel>
     if (!mounted) return;
     setState(() => _contactNote = opened
         ? 'Membuka WhatsApp muthawwif. Tidak ada pesan yang dikirim otomatis.'
+        : 'WhatsApp tidak bisa dibuka di perangkat ini.');
+  }
+
+  /// Buka kontak kantor travel (`escalation.travel_contact`) — BUKAN
+  /// muthawwif. Dipakai saat muthawwif belum tersedia/tanpa nomor.
+  Future<void> _openTravelWhatsApp(Uri uri) async {
+    var opened = false;
+    try {
+      opened = await _launch(uri);
+    } catch (_) {
+      opened = false;
+    }
+    if (!mounted) return;
+    setState(() => _contactNote = opened
+        ? 'Membuka WhatsApp kantor travel. Tidak ada pesan yang dikirim otomatis.'
         : 'WhatsApp tidak bisa dibuka di perangkat ini.');
   }
 
@@ -347,6 +510,12 @@ class _AssistantPanelState extends State<AssistantPanel>
                   ),
                 ),
                 _RoundHeaderButton(
+                  tooltip: 'Riwayat',
+                  icon: Icons.history_rounded,
+                  onPressed: _openHistorySheet,
+                ),
+                const SizedBox(width: 4),
+                _RoundHeaderButton(
                   tooltip: 'Kembali',
                   icon: Icons.arrow_back_ios_new_rounded,
                   onPressed: () => Navigator.of(context).maybePop(),
@@ -391,9 +560,30 @@ class _AssistantPanelState extends State<AssistantPanel>
   }
 
   Widget _body() {
+    if (_loadingHistory) {
+      return const Center(
+        key: ValueKey('assistant-history-loading'),
+        child: CircularProgressIndicator(),
+      );
+    }
     final empty = _messages.isEmpty;
     final rows = <Widget>[
       _dateChip(),
+      if (_contactNote != null && !_canEscalate) ...[
+        const SizedBox(height: 10),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Text(
+            _contactNote!,
+            key: const ValueKey('assistant-contact-note'),
+            style: const TextStyle(
+              fontSize: AssistantTokens.smallTextSize,
+              color: AssistantTokens.dateText,
+              height: 1.35,
+            ),
+          ),
+        ),
+      ],
       if (empty) ...[
         const SizedBox(height: 14),
         _assistantRow(
@@ -521,9 +711,16 @@ class _AssistantPanelState extends State<AssistantPanel>
     }
     return _assistantRow(
       bubble: _AssistantBubble(
+        tone: m.tone,
         width: m.showCta ? AssistantTokens.bubbleMaxWidth : null,
         children: [
+          if (m.tone == AssistantStatus.escalated ||
+              m.tone == AssistantStatus.refused) ...[
+            _AssistantStatusChip(status: m.tone!),
+            const SizedBox(height: 8),
+          ],
           ..._richText(m.text, AssistantTokens.bodyStyle),
+          if (m.redacted.isNotEmpty) ..._redactedNote(m.redacted),
           if (m.showCta) ...[
             const SizedBox(height: 12),
             _InlineCta(
@@ -614,7 +811,67 @@ class _AssistantPanelState extends State<AssistantPanel>
     );
   }
 
+  List<Widget> _redactedNote(List<String> categories) {
+    return [
+      const SizedBox(height: 6),
+      Row(
+        key: const ValueKey('assistant-redacted'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: Icon(
+              Icons.shield_outlined,
+              size: 12,
+              color: AssistantTokens.dateText,
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              'Data disamarkan: ${categories.join(', ')}',
+              style: const TextStyle(
+                fontSize: AssistantTokens.smallTextSize,
+                color: AssistantTokens.dateText,
+                height: 1.3,
+              ),
+            ),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  Future<void> _openHistorySheet() async {
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _ConversationHistorySheet(controller: _controller),
+    );
+    if (!mounted || selected == null) return;
+    if (selected == _ConversationHistorySheet.newConversationValue) {
+      _startNewConversation();
+      return;
+    }
+    await _openConversationById(selected);
+  }
+
   Widget _escalation() {
+    final reply = _controller.reply;
+    final isTravel = reply?.contactKind == AssistantContactKind.travel;
+    final label = isTravel
+        ? 'Hubungi Admin Travel via WhatsApp'
+        : 'Hubungi Muthawwif via WhatsApp';
+    final reason = reply?.escalationReason;
+    void onTap() {
+      if (isTravel) {
+        final uri = reply?.travelWhatsappUri;
+        if (uri != null) _openTravelWhatsApp(uri);
+      } else {
+        _openWhatsApp();
+      }
+    }
+
     return Padding(
       padding: const EdgeInsets.only(left: 36),
       child: Column(
@@ -626,8 +883,11 @@ class _AssistantPanelState extends State<AssistantPanel>
               color: AssistantTokens.surface,
               borderRadius: BorderRadius.circular(AssistantTokens.chipRadius),
               child: InkWell(
+                key: ValueKey(isTravel
+                    ? 'assistant-escalation-travel'
+                    : 'assistant-escalation-muthawwif'),
                 borderRadius: BorderRadius.circular(AssistantTokens.chipRadius),
-                onTap: _openWhatsApp,
+                onTap: onTap,
                 child: Container(
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
@@ -639,18 +899,18 @@ class _AssistantPanelState extends State<AssistantPanel>
                       width: 1.2,
                     ),
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
+                      const Icon(
                         Icons.chat_bubble_outline_rounded,
                         size: 16,
                         color: AssistantTokens.ink,
                       ),
-                      SizedBox(width: 8),
+                      const SizedBox(width: 8),
                       Text(
-                        'Hubungi Muthawwif via WhatsApp',
-                        style: TextStyle(
+                        label,
+                        style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
                           color: AssistantTokens.ink,
@@ -662,6 +922,19 @@ class _AssistantPanelState extends State<AssistantPanel>
               ),
             ),
           ),
+          if (isTravel && reason != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 4, right: 4),
+              child: Text(
+                'Kontak muthawwif belum tersedia ($reason) — hubungi kantor '
+                'travel.',
+                style: const TextStyle(
+                  fontSize: AssistantTokens.smallTextSize,
+                  color: AssistantTokens.dateText,
+                  height: 1.35,
+                ),
+              ),
+            ),
           if (_contactNote != null)
             Padding(
               padding: const EdgeInsets.only(top: 6, left: 4, right: 4),
@@ -785,13 +1058,17 @@ class _AssistantPanelState extends State<AssistantPanel>
 
 /// Bubble putih asisten dengan border tipis dan sudut kiri-atas lebih rapat.
 class _AssistantBubble extends StatelessWidget {
-  const _AssistantBubble({required this.children, this.width});
+  const _AssistantBubble({required this.children, this.width, this.tone});
 
   final List<Widget> children;
   final double? width;
+  final AssistantStatus? tone;
 
   @override
   Widget build(BuildContext context) {
+    final emphasize =
+        tone == AssistantStatus.escalated || tone == AssistantStatus.refused;
+    final statusColor = emphasize ? assistantStatusColor(tone!) : null;
     return Container(
       width: width,
       constraints: BoxConstraints(
@@ -805,12 +1082,45 @@ class _AssistantBubble extends StatelessWidget {
       decoration: BoxDecoration(
         color: AssistantTokens.surface,
         borderRadius: AssistantTokens.bubbleCorners(fromUser: false),
-        border: Border.all(color: AssistantTokens.border),
+        border: Border.all(
+          color: statusColor ?? AssistantTokens.border,
+          width: statusColor == null ? 1 : 1.4,
+        ),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: children,
+      ),
+    );
+  }
+}
+
+/// Label status semantik di dalam bubble (`escalated` / `refused`).
+class _AssistantStatusChip extends StatelessWidget {
+  const _AssistantStatusChip({required this.status});
+
+  final AssistantStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = assistantStatusColor(status);
+    return Container(
+      key: ValueKey('assistant-status-${status.name}'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
+      ),
+      child: Text(
+        assistantStatusLabel(status),
+        style: TextStyle(
+          fontSize: AssistantTokens.smallTextSize,
+          fontWeight: FontWeight.w600,
+          color: color,
+          height: 1.2,
+        ),
       ),
     );
   }
@@ -1195,4 +1505,176 @@ List<InlineSpan> _inlineSpans(String text, TextStyle base) {
     ));
   }
   return spans;
+}
+
+/// Daftar sesi chat dari `GET /assistant/conversations` (paginasi) untuk
+/// membuka kembali percakapan lama. Data selalu dari server; tidak ada
+/// salinan riwayat lokal.
+class _ConversationHistorySheet extends StatefulWidget {
+  const _ConversationHistorySheet({required this.controller});
+
+  static const String newConversationValue = '__new_conversation__';
+
+  final AssistantController controller;
+
+  @override
+  State<_ConversationHistorySheet> createState() =>
+      _ConversationHistorySheetState();
+}
+
+class _ConversationHistorySheetState extends State<_ConversationHistorySheet> {
+  static const int _perPage = 10;
+
+  final List<AssistantConversationSummary> _items = [];
+  int _page = 1;
+  bool _loading = true;
+  bool _loadingMore = false;
+  bool _hasMore = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load({bool reset = true}) async {
+    if (!reset && (_loadingMore || !_hasMore)) return;
+    setState(() {
+      if (reset) {
+        _loading = true;
+        _error = null;
+      } else {
+        _loadingMore = true;
+      }
+    });
+    try {
+      final page = await widget.controller.listConversations(
+        page: reset ? 1 : _page + 1,
+        perPage: _perPage,
+      );
+      if (!mounted) return;
+      setState(() {
+        if (reset) {
+          _items
+            ..clear()
+            ..addAll(page.items);
+          _page = 1;
+        } else {
+          final ids = _items.map((e) => e.id).toSet();
+          _items.addAll(page.items.where((e) => !ids.contains(e.id)));
+          _page = _page + 1;
+        }
+        _hasMore = page.hasMore;
+        _loading = false;
+        _loadingMore = false;
+      });
+    } on AssistantServiceException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadingMore = false;
+        _error = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadingMore = false;
+        _error = 'Riwayat percakapan gagal dimuat. Periksa koneksi lalu coba lagi.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.7,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Riwayat Percakapan',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  TextButton.icon(
+                    key: const ValueKey('assistant-new-conversation'),
+                    onPressed: () => Navigator.of(context).pop(
+                      _ConversationHistorySheet.newConversationValue,
+                    ),
+                    icon: const Icon(Icons.add_comment_outlined, size: 16),
+                    label: const Text('Percakapan baru'),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _error != null
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(_error!, textAlign: TextAlign.center),
+                                const SizedBox(height: 12),
+                                FilledButton(
+                                  onPressed: () => _load(),
+                                  child: const Text('Coba lagi'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : _items.isEmpty
+                          ? const Center(child: Text('Belum ada percakapan.'))
+                          : ListView.separated(
+                              itemCount:
+                                  _items.length + (_hasMore || _loadingMore ? 1 : 0),
+                              separatorBuilder: (_, _) =>
+                                  const Divider(height: 1),
+                              itemBuilder: (context, index) {
+                                if (index == _items.length) {
+                                  return Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: _loadingMore
+                                        ? const Center(
+                                            child: CircularProgressIndicator(),
+                                          )
+                                        : OutlinedButton(
+                                            onPressed: () => _load(reset: false),
+                                            child: const Text('Muat lebih banyak'),
+                                          ),
+                                  );
+                                }
+                                final item = _items[index];
+                                return ListTile(
+                                  key: ValueKey('assistant-conversation-${item.id}'),
+                                  leading: const Icon(Icons.forum_outlined),
+                                  title: Text(
+                                    item.title.isEmpty ? 'Percakapan' : item.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: Text('${item.messagesCount} pesan'),
+                                  onTap: () => Navigator.of(context).pop(item.id),
+                                );
+                              },
+                            ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

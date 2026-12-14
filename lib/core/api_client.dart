@@ -14,6 +14,7 @@ class ApiException implements Exception {
     this.errors = const {},
     this.errorCode,
     this.retryAfterSeconds,
+    this.data,
   });
 
   final String message;
@@ -26,6 +27,10 @@ class ApiException implements Exception {
 
   /// Nilai `Retry-After` (detik) bila server mengirimkannya dan bisa dibaca.
   final int? retryAfterSeconds;
+
+  /// Payload `data` pada respons error (mis. 409 `sos_status_changed` atau
+  /// 503 assistant yang tetap membawa `status`/`escalation`/`redacted`).
+  final Map<String, dynamic>? data;
 
   @override
   String toString() => message;
@@ -189,12 +194,14 @@ class ApiClient {
     }
     final rawCode = body['code'] ?? body['error_code'] ?? body['error'];
     final retryHeader = response.headers['retry-after'];
+    final rawData = body['data'];
     throw ApiException(
       body['message'] as String? ?? 'Terjadi kesalahan (${response.statusCode}).',
       statusCode: response.statusCode,
       errors: errors,
       errorCode: rawCode is String ? rawCode : (rawCode?.toString()),
       retryAfterSeconds: retryHeader == null ? null : int.tryParse(retryHeader.trim()),
+      data: rawData is Map ? rawData.cast<String, dynamic>() : null,
     );
   }
 }

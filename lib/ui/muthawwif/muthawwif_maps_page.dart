@@ -19,11 +19,16 @@ class MuthawwifMapsPage extends StatefulWidget {
     required this.api,
     this.initialAlert,
     this.initialGroupId,
+    this.refreshToken = 0,
   });
 
   final TravelApi api;
   final AdminSosAlert? initialAlert;
   final int? initialGroupId;
+
+  /// Dinaikkan saat petugas menyelesaikan aksi SOS dari dialog shell agar
+  /// halaman memuat ulang status terbaru dari server.
+  final int refreshToken;
 
   @override
   State<MuthawwifMapsPage> createState() => _MuthawwifMapsPageState();
@@ -69,6 +74,14 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _showSosPopup(widget.initialAlert!);
       });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant MuthawwifMapsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshToken != widget.refreshToken) {
+      _loadMuthawwifTrackingData();
     }
   }
 
@@ -225,6 +238,7 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
         alert: alert,
         isMuthawwif: true,
         api: widget.api,
+        onUpdated: () => _loadMuthawwifTrackingData(),
         onViewLocation: () {
           Navigator.pop(ctx);
           final match = _currentGroup?.members.firstWhere(

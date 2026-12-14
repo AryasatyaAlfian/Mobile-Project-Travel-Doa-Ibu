@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/api_client.dart';
 import '../../models/admin_tracking_models.dart';
 import '../../services/sos_intent.dart';
 import '../../services/travel_api.dart';
+
+/// Status SOS yang sah menurut backend (`SosReport::STATUSES`).
+const Set<String> kSosStatuses = {'received', 'acknowledged', 'resolved'};
 
 String sosStatusLabel(String status) {
   switch (status) {
@@ -29,6 +34,41 @@ String sosStatusExplanation(String status) {
     default:
       return 'Status dari server belum dikenali aplikasi ini.';
   }
+}
+
+/// Label status SOS yang sadar konteks pembatalan.
+///
+/// `status == resolved` saja TIDAK berarti dibatalkan: petugas bisa
+/// menyelesaikannya. Pembatalan dikenali dari `handling.updates[]`
+/// (`action == "cancel"` oleh aktor jemaah) dan dicek bersama
+/// `acknowledged_at` agar tidak mengklaim petugas merespons bila jemaah
+/// membatalkan sebelum acknowledge.
+String sosReportStatusLabel(AdminSosAlert report) {
+  if (report.cancelledByReporter) {
+    return report.acknowledgedByOfficer
+        ? 'Ditanggapi petugas, lalu dibatalkan oleh jemaah'
+        : 'Dibatalkan oleh jemaah';
+  }
+  return sosStatusLabel(report.status);
+}
+
+String sosReportStatusExplanation(AdminSosAlert report) {
+  if (report.cancelledByReporter) {
+    return report.acknowledgedByOfficer
+        ? 'Petugas sempat menanggapi, lalu jemaah membatalkan laporannya sendiri.'
+        : 'Jemaah membatalkan laporannya sendiri. Petugas belum menanggapi.';
+  }
+  return sosStatusExplanation(report.status);
+}
+
+IconData sosReportStatusIcon(AdminSosAlert report) {
+  if (report.cancelledByReporter) return Icons.cancel_outlined;
+  return sosStatusIcon(report.status);
+}
+
+Color sosReportStatusColor(AdminSosAlert report) {
+  if (report.cancelledByReporter) return const Color(0xFF64748B);
+  return sosStatusColor(report.status);
 }
 
 /// Ikon yang membedakan "baru diterima server" dari "sudah ditanggapi" dan
@@ -67,6 +107,7 @@ class SosListPage extends StatefulWidget {
     required this.api,
     this.title = 'Laporan SOS',
     this.initialStatusFilter,
+    this.pollInterval,
   });
 
   final TravelApi api;
@@ -74,6 +115,12 @@ class SosListPage extends StatefulWidget {
 
   /// Filter awal (mis. `received`). Null berarti semua status.
   final String? initialStatusFilter;
+
+  /// Interval polling status dari server untuk petugas. Null berarti tidak
+  /// polling (dipakai test yang tidak membutuhkan timer); pemanggil produksi
+  /// mengirim interval (mis. 10 detik). Polling tidak pernah mengarang state:
+  /// data yang ditampilkan selalu hasil `GET /sos` terakhir.
+  final Duration? pollInterval;
 
   @override
   State<SosListPage> createState() => _SosListPageState();
@@ -91,12 +138,66 @@ class _SosListPageState extends State<SosListPage> {
   String? _pageError;
   String? _statusFilter;
   int _requestSeq = 0;
+  Timer? _pollTimer;
+  bool _polling = false;
 
   @override
   void initState() {
     super.initState();
     _statusFilter = widget.initialStatusFilter;
     _load();
+    _startPolling();
+  }
+
+  @override
+  void didUpdateWidget(covariant SosListPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pollInterval != widget.pollInterval) {
+      _startPolling();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    final interval = widget.pollInterval;
+    if (interval == null) return;
+    _pollTimer = Timer.periodic(interval, (_) => _pollFromServer());
+  }
+
+  /// Sinkronisasi status petugas dari server tanpa spinner penuh. Kegagalan
+  /// jaringan tidak mengosongkan daftar dan tidak mengubah status apa pun.
+  Future<void> _pollFromServer() async {
+    if (_polling || _loading || _loadingMore) return;
+    _polling = true;
+    final seq = _requestSeq;
+    final filter = _statusFilter;
+    try {
+      final raw = await widget.api.getSosReportsStrict(
+        status: filter,
+        page: 1,
+        perPage: _perPage,
+      );
+      if (!mounted || seq != _requestSeq || filter != _statusFilter) return;
+      final incoming = raw.map((e) => AdminSosAlert.fromJson(e)).toList();
+      setState(() {
+        _reports = incoming;
+        _page = 1;
+        _hasMore = incoming.length >= _perPage;
+        _pageError = null;
+      });
+    } catch (_) {
+      // Data terakhir yang sah dari server tetap ditampilkan; poll berikutnya
+      // akan mencoba lagi. Jangan pernah menampilkan daftar kosong palsu.
+    } finally {
+      _polling = false;
+    }
   }
 
   Future<void> _load({bool reset = true}) async {
@@ -270,12 +371,12 @@ class _SosListPageState extends State<SosListPage> {
           final r = _reports[i];
           return ListTile(
             leading: Icon(
-              sosStatusIcon(r.status),
-              color: sosStatusColor(r.status),
+              sosReportStatusIcon(r),
+              color: sosReportStatusColor(r),
             ),
             title: Text('${r.jemaahName} · ${r.groupName}'),
             subtitle: Text(
-              '${r.timeAgo} · ${sosStatusLabel(r.status)}'
+              '${r.timeAgo} · ${sosReportStatusLabel(r)}'
               '${r.latitude == null ? ' · lokasi tidak tersedia' : ''}',
             ),
             trailing: const Icon(Icons.chevron_right),
@@ -345,15 +446,24 @@ class _SosHandlingSheetState extends State<_SosHandlingSheet> {
       _error = null;
     });
     try {
-      await widget.api.handleSosReport(
+      final result = await widget.api.handleSosReport(
         widget.report.id,
         action: action,
         expectedStatus: expected,
       );
       if (!mounted) return;
+      final serverStatus = result['status'];
+      if (serverStatus is! String || !kSosStatuses.contains(serverStatus)) {
+        setState(() {
+          _busy = false;
+          _error = 'Respons server tidak memuat status terbaru. '
+              'Muat ulang untuk melihat keadaan sebenarnya.';
+        });
+        return;
+      }
       setState(() {
         _busy = false;
-        _status = action == 'acknowledge' ? 'acknowledged' : 'resolved';
+        _status = serverStatus;
       });
       Navigator.pop(context, true);
     } on ApiException catch (e) {
@@ -381,6 +491,12 @@ class _SosHandlingSheetState extends State<_SosHandlingSheet> {
     final r = widget.report;
     final canAck = _status == 'received';
     final canResolve = _status == 'acknowledged';
+    final label = _status == widget.report.status
+        ? sosReportStatusLabel(widget.report)
+        : sosStatusLabel(_status);
+    final explanation = _status == widget.report.status
+        ? sosReportStatusExplanation(widget.report)
+        : sosStatusExplanation(_status);
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
@@ -395,9 +511,9 @@ class _SosHandlingSheetState extends State<_SosHandlingSheet> {
             const SizedBox(height: 8),
             Text('Lokasi: ${r.latitude == null ? 'tidak tersedia' : r.locationText}'),
             const SizedBox(height: 8),
-            Text(sosStatusLabel(_status),
+            Text(label,
                 style: Theme.of(context).textTheme.titleMedium),
-            Text(sosStatusExplanation(_status),
+            Text(explanation,
                 style: Theme.of(context).textTheme.bodySmall),
             if (_error != null) ...[
               const SizedBox(height: 12),
@@ -446,6 +562,7 @@ class SosHandlingActions extends StatefulWidget {
     required this.api,
     required this.report,
     this.onConflict,
+    this.onUpdated,
   });
 
   final TravelApi api;
@@ -454,6 +571,10 @@ class SosHandlingActions extends StatefulWidget {
   /// Dipanggil saat server menjawab 409 agar pemanggil memuat ulang data.
   final VoidCallback? onConflict;
 
+  /// Dipanggil setelah server mengonfirmasi status baru (bukan sebelum), agar
+  /// pemanggil me-refresh daftar/alert dari server.
+  final VoidCallback? onUpdated;
+
   @override
   State<SosHandlingActions> createState() => _SosHandlingActionsState();
 }
@@ -461,6 +582,7 @@ class SosHandlingActions extends StatefulWidget {
 class _SosHandlingActionsState extends State<SosHandlingActions> {
   bool _busy = false;
   String? _error;
+  String? _serverStatus;
 
   Future<void> _run(String action, String expected) async {
     if (_busy) return;
@@ -481,15 +603,33 @@ class _SosHandlingActionsState extends State<SosHandlingActions> {
       _error = null;
     });
     try {
-      await widget.api.handleSosReport(
+      final result = await widget.api.handleSosReport(
         widget.report.id,
         action: action,
         expectedStatus: expected,
       );
       if (!mounted) return;
-      setState(() => _busy = false);
+      final serverStatus = result['status'];
+      if (serverStatus is! String || !kSosStatuses.contains(serverStatus)) {
+        setState(() {
+          _busy = false;
+          _error = 'Respons server tidak memuat status terbaru. '
+              'Muat ulang daftar untuk melihat keadaan sebenarnya.';
+        });
+        widget.onConflict?.call();
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _serverStatus = serverStatus;
+      });
+      widget.onUpdated?.call();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(action == 'acknowledge' ? 'Laporan ditandai ditanggapi.' : 'Laporan ditandai selesai.')),
+        SnackBar(
+          content: Text(
+            'Status laporan diperbarui server: ${sosStatusLabel(serverStatus)}.',
+          ),
+        ),
       );
       Navigator.of(context, rootNavigator: true).maybePop();
     } on ApiException catch (e) {
@@ -514,8 +654,9 @@ class _SosHandlingActionsState extends State<SosHandlingActions> {
 
   @override
   Widget build(BuildContext context) {
-    final received = widget.report.status == 'received';
-    final acknowledged = widget.report.status == 'acknowledged';
+    final status = _serverStatus ?? widget.report.status;
+    final received = status == 'received';
+    final acknowledged = status == 'acknowledged';
     if (!received && !acknowledged) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
