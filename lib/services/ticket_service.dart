@@ -138,14 +138,6 @@ class TicketService {
               }
               return t;
             })
-            .map((t) {
-              // Jika pesanan tiket dibuat oleh user (bukan seed default 981747) dan masih berstatus 'new',
-              // perbarui ke 'confirmed' agar tiket yang dipesan via checkout tampil sebagai sudah dibayar.
-              if (t.id != '981747' && t.status == 'new') {
-                return t.copyWith(status: 'confirmed');
-              }
-              return t;
-            })
             .toList();
         _cachedTickets = list;
         return List.unmodifiable(_cachedTickets!);

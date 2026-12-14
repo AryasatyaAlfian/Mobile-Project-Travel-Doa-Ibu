@@ -1,10 +1,10 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
 import '../core/smooth_page_route.dart';
 import '../main.dart';
 import '../models/models.dart';
+import '../models/payment_models.dart';
 import '../models/ticket_order.dart';
 import '../services/ticket_service.dart';
 import '../services/travel_api.dart';
@@ -51,12 +51,10 @@ class _BookingFormPageState extends State<BookingFormPage> {
 
   late final List<Map<String, dynamic>> _roomOptions;
 
-  // Step 3 (Pembayaran) State
+  // Step 3 (Konfirmasi) State — DP/cicilan hanya dari server.
   bool _isDpSelected = false; // false = Bayar Lunas, true = Bayar DP
-  int _selectedPaymentMethod = 0; // 0: VA, 1: QRIS, 2: Card
-  Timer? _countdownTimer;
-  int _remainingSeconds = 1800; // 30 Menit
-  late final DateTime _expireTime;
+  PaymentInfo? _paymentInfo;
+  bool _paymentInfoLoading = true;
 
   bool _isSubmitting = false;
   String? _inlineError;
@@ -64,7 +62,7 @@ class _BookingFormPageState extends State<BookingFormPage> {
   @override
   void initState() {
     super.initState();
-    _expireTime = DateTime.now().add(const Duration(minutes: 30));
+    _loadPaymentInfo();
 
     // Dynamic Room Options HANYA dari pricing backend
     final pricing = widget.package.pricing;
@@ -137,9 +135,28 @@ class _BookingFormPageState extends State<BookingFormPage> {
     }
   }
 
+  Future<void> _loadPaymentInfo() async {
+    if (mounted) setState(() => _paymentInfoLoading = true);
+    try {
+      final info = await widget.api.paymentInfo();
+      if (!mounted) return;
+      setState(() {
+        _paymentInfo = info;
+        _paymentInfoLoading = false;
+        if (!_dpAvailable) _isDpSelected = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _paymentInfo = null;
+        _paymentInfoLoading = false;
+        _isDpSelected = false;
+      });
+    }
+  }
+
   @override
   void dispose() {
-    _countdownTimer?.cancel();
     _nameController.dispose();
     _nikController.dispose();
     _passportController.dispose();
@@ -149,62 +166,24 @@ class _BookingFormPageState extends State<BookingFormPage> {
     super.dispose();
   }
 
-  void _startTimer() {
-    _countdownTimer?.cancel();
-    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted) {
-        timer.cancel();
-        return;
-      }
-      if (_remainingSeconds <= 1) {
-        timer.cancel();
-        setState(() => _remainingSeconds = 0);
-        _showExpiredDialog();
-      } else {
-        setState(() => _remainingSeconds--);
-      }
-    });
-  }
-
-  void _showExpiredDialog() {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Text('Waktu Pembayaran Habis', style: TextStyle(fontWeight: FontWeight.bold)),
-          content: const Text(
-            'Batas waktu 30 menit telah berakhir. Silakan lakukan pemesanan ulang.',
-            style: TextStyle(fontSize: 13),
-          ),
-          actions: [
-            ElevatedButton(
-              onPressed: () {
-                Navigator.pop(context); // Dialog
-                Navigator.pop(context); // Booking Page
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFECC485),
-                foregroundColor: const Color(0xFF1F1F1F),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              child: const Text('Kembali ke Detail'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
   int get _totalParticipants => _adultCount + _childCount;
   double get _totalPrice => _roomPrice * _totalParticipants;
-  double get _dpPerPerson =>
-      (widget.package.startingPrice != null && widget.package.startingPrice! < 20000000)
-          ? (widget.package.startingPrice! * 0.3).roundToDouble()
-          : 10000000.0;
-  double get _payableAmount => _isDpSelected ? (_dpPerPerson * _totalParticipants) : _totalPrice;
+
+  /// Nominal DP per orang hanya dari `GET /payment-info`; tidak ada aturan
+  /// Persentase atau nominal tetap tidak ditulis di aplikasi.
+  int? get _serverDpPerPerson {
+    final info = _paymentInfo;
+    if (info == null || !info.showBankOrQris) return null;
+    final amount = info.downPayment?.amountPerPerson;
+    return amount != null && amount > 0 ? amount : null;
+  }
+
+  bool get _dpAvailable => _serverDpPerPerson != null;
+
+  double get _dpPerPerson => (_serverDpPerPerson ?? 0).toDouble();
+
+  double get _payableAmount =>
+      _isDpSelected && _dpAvailable ? (_dpPerPerson * _totalParticipants) : _totalPrice;
 
   // Navigasi Step
   void _goToStep(int step) {
@@ -212,9 +191,6 @@ class _BookingFormPageState extends State<BookingFormPage> {
       _inlineError = null;
       _currentStep = step;
     });
-    if (step == 3 && _countdownTimer == null) {
-      _startTimer();
-    }
   }
 
   void _onStep1Next() {
@@ -282,25 +258,22 @@ class _BookingFormPageState extends State<BookingFormPage> {
     });
 
     try {
-      final roomText = _selectedRoom != null ? 'Tipe Kamar: $_selectedRoom. ' : '';
-      final specialNotes = '$roomText'
-          'NIK: ${_nikController.text.trim()}, '
-          'Paspor: ${_passportController.text.trim()}, '
-          'Tgl Lahir: ${_birthDate != null ? "${_birthDate!.day}/${_birthDate!.month}/${_birthDate!.year}" : "-"}, '
-          'Opsi Bayar: ${_isDpSelected ? "Bayar DP" : "Lunas"}.';
-
+      final passport = _passportController.text.trim();
       final request = BookingRequest(
         packageCategoryId: widget.package.category?.id ?? 1,
         packageId: widget.package.id,
         departureGroupId: _selectedGroup?.id,
         roomType: _selectedRoom,
+        nik: _nikController.text.trim(),
+        passportNumber: passport.isEmpty ? null : passport,
+        birthDate: _birthDate,
+        paymentType: _isDpSelected && _dpAvailable ? 'dp' : 'full',
         customerName: _nameController.text.trim(),
         customerWhatsapp: _whatsappController.text.trim(),
         customerEmail: _emailController.text.trim(),
         customerCity: _cityController.text.trim().isNotEmpty ? _cityController.text.trim() : 'Jakarta',
         participants: _totalParticipants,
         preferredDate: _selectedGroup == null ? _preferredDate : null,
-        specialRequests: specialNotes,
         contactPreference: 'whatsapp',
       );
 
@@ -321,7 +294,7 @@ class _BookingFormPageState extends State<BookingFormPage> {
             : widget.package.airline,
         airlines: _selectedGroup?.airlines ?? (widget.package.airline != null ? [widget.package.airline!] : const []),
         departureSchedule: departureDateStr,
-        status: 'confirmed',
+        status: 'new',
         hotels: _selectedGroup?.hotels ?? const [],
         hotelsConfirmed: _selectedGroup?.hotelsConfirmed,
         airlinesConfirmed: _selectedGroup?.airlinesConfirmed,
@@ -329,7 +302,6 @@ class _BookingFormPageState extends State<BookingFormPage> {
       );
 
       if (!mounted) return;
-      _countdownTimer?.cancel();
       _showSuccessDialog(message, newTicket);
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -1353,61 +1325,38 @@ class _BookingFormPageState extends State<BookingFormPage> {
     );
   }
 
-  // ---- STEP 3 (PEMBAYARAN - STEP 4 DI DESAIN FIGMA) ----
+  // ---- STEP 3 (KONFIRMASI PESANAN) ----
   Widget _buildStep3Pembayaran() {
-    final minutes = (_remainingSeconds ~/ 60).toString().padLeft(2, '0');
-    final seconds = (_remainingSeconds % 60).toString().padLeft(2, '0');
-    final progress = _remainingSeconds / 1800.0;
-    final expireHour = _expireTime.hour.toString().padLeft(2, '0');
-    final expireMin = _expireTime.minute.toString().padLeft(2, '0');
+    final info = _paymentInfo;
+    final dpAvailable = _dpAvailable;
+    final installmentNote =
+        info != null && info.installment.hasNote ? info.installment.note! : null;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
       children: [
-        // Circular Countdown Timer
-        Center(
-          child: Stack(
-            alignment: Alignment.center,
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SizedBox(
-                width: 140,
-                height: 140,
-                child: CircularProgressIndicator(
-                  value: progress,
-                  strokeWidth: 6,
-                  backgroundColor: const Color(0xFFF1F5F9),
-                  valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFECC485)),
+              const Icon(Icons.receipt_long_rounded, color: Color(0xFFB57F26)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Periksa kembali data pesanan. Pembayaran dilakukan manual (transfer bank atau QRIS) setelah pesanan tersimpan.',
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF555B60), height: 1.45),
                 ),
-              ),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'Sisa Waktu',
-                    style: TextStyle(fontSize: 11, color: Color(0xFF72787D)),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '$minutes:$seconds',
-                    style: const TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
-                      color: Color(0xFF1F1F1F),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Bayar sebelum $expireHour.$expireMin WIB',
-                    style: const TextStyle(fontSize: 10, color: Color(0xFF72787D)),
-                  ),
-                ],
               ),
             ],
           ),
         ),
-        const SizedBox(height: 24),
-
-        // Tagihan Anda Card with Segmented Switch
+        const SizedBox(height: 18),
         const Text(
           'Tagihan Anda',
           style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
@@ -1430,95 +1379,110 @@ class _BookingFormPageState extends State<BookingFormPage> {
                   color: Color(0xFF1F1F1F),
                 ),
               ),
-              const SizedBox(height: 14),
-              // Segmented Switcher DP vs Lunas
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(100),
+              const SizedBox(height: 4),
+              Text(
+                _isDpSelected && dpAvailable
+                    ? 'DP untuk $_totalParticipants peserta'
+                    : 'Total tagihan $_totalParticipants peserta',
+                style: const TextStyle(fontSize: 11.5, color: Color(0xFF4A3B22)),
+              ),
+              if (dpAvailable) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(100),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          key: const Key('booking-dp-option'),
+                          onTap: () => setState(() => _isDpSelected = true),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            decoration: BoxDecoration(
+                              color: _isDpSelected ? Colors.white : Colors.transparent,
+                              borderRadius: BorderRadius.circular(100),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              'Bayar DP · Rp ${_formatRupiah(_dpPerPerson * _totalParticipants)}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: _isDpSelected ? const Color(0xFF1F1F1F) : const Color(0xFF4A3B22),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: GestureDetector(
+                          key: const Key('booking-full-option'),
+                          onTap: () => setState(() => _isDpSelected = false),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            decoration: BoxDecoration(
+                              color: !_isDpSelected ? Colors.white : Colors.transparent,
+                              borderRadius: BorderRadius.circular(100),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              'Bayar Lunas',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: !_isDpSelected ? const Color(0xFF1F1F1F) : const Color(0xFF4A3B22),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () => setState(() => _isDpSelected = true),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(
-                            color: _isDpSelected ? Colors.white : Colors.transparent,
-                            borderRadius: BorderRadius.circular(100),
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            'Bayar DP · Rp ${_formatRupiah(_dpPerPerson * _totalParticipants)}',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: _isDpSelected ? const Color(0xFF1F1F1F) : const Color(0xFF4A3B22),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () => setState(() => _isDpSelected = false),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: BoxDecoration(
-                            color: !_isDpSelected ? Colors.white : Colors.transparent,
-                            borderRadius: BorderRadius.circular(100),
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            'Bayar Lunas',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: !_isDpSelected ? const Color(0xFF1F1F1F) : const Color(0xFF4A3B22),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+              ],
+              if (installmentNote != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'Cicilan: $installmentNote',
+                  key: const Key('booking-installment-note'),
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF4A3B22), fontWeight: FontWeight.w600),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        Container(
+          key: const Key('booking-manual-payment-note'),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFFBEB),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFFDE68A)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.info_outline_rounded, size: 18, color: Color(0xFFB45309)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Form ini tidak memproses pembayaran. Setelah pesanan berhasil disimpan, unggah bukti transfer melalui halaman pesanan Anda. Pembayaran dianggap selesai setelah admin memverifikasi bukti.',
+                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF7C5A16), height: 1.45),
                 ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 20),
-
-        // Metode Pembayaran Options
-        const Text(
-          'Metode Pembayaran',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
-        ),
-        const SizedBox(height: 10),
-        _buildPaymentMethodOption(
-          index: 0,
-          title: 'Virtual Account',
-          subtitle: 'BSI, BCA, Mandiri, BRI',
-          icon: Icons.account_balance_outlined,
-        ),
-        const SizedBox(height: 10),
-        _buildPaymentMethodOption(
-          index: 1,
-          title: 'QRIS',
-          subtitle: 'GoPay, OVO, DANA, m-banking',
-          icon: Icons.qr_code_2_rounded,
-        ),
-        const SizedBox(height: 10),
-        _buildPaymentMethodOption(
-          index: 2,
-          title: 'Kartu Kredit / Debit',
-          subtitle: 'Visa, Mastercard',
-          icon: Icons.credit_card_outlined,
-        ),
-        const SizedBox(height: 28),
-
-        // Bottom Action Buttons
+        if (_paymentInfoLoading) ...[
+          const SizedBox(height: 12),
+          const LinearProgressIndicator(minHeight: 2, color: Color(0xFFECC485)),
+        ],
+        const SizedBox(height: 24),
         Row(
           children: [
             Expanded(
@@ -1557,6 +1521,7 @@ class _BookingFormPageState extends State<BookingFormPage> {
             const SizedBox(width: 14),
             Expanded(
               child: ElevatedButton(
+                key: const Key('booking-submit'),
                 onPressed: _isSubmitting ? null : _processPayment,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFECC485),
@@ -1566,74 +1531,17 @@ class _BookingFormPageState extends State<BookingFormPage> {
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(100)),
                 ),
                 child: _isSubmitting
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF1F1F1F)),
-                    )
-                  : const Text('Bayar Sekarang', style: TextStyle(fontWeight: FontWeight.w800)),
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF1F1F1F)),
+                      )
+                    : const Text('Konfirmasi Pesanan', style: TextStyle(fontWeight: FontWeight.w800)),
               ),
             ),
           ],
         ),
       ],
-    );
-  }
-
-  Widget _buildPaymentMethodOption({
-    required int index,
-    required String title,
-    required String subtitle,
-    required IconData icon,
-  }) {
-    final isSelected = _selectedPaymentMethod == index;
-    return InkWell(
-      onTap: () => setState(() => _selectedPaymentMethod = index),
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFFFF7EB) : Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: isSelected ? const Color(0xFFE8B972) : const Color(0xFFE2E8F0),
-            width: isSelected ? 1.5 : 1.0,
-          ),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFBF8F3),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(icon, size: 22, color: const Color(0xFFB57F26)),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF72787D)),
-                  ),
-                ],
-              ),
-            ),
-            Icon(
-              isSelected ? Icons.radio_button_checked : Icons.radio_button_off,
-              color: isSelected ? const Color(0xFFB57F26) : const Color(0xFFA0A6AC),
-            ),
-          ],
-        ),
-      ),
     );
   }
 

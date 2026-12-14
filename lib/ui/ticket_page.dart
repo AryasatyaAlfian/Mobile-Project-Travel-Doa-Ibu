@@ -4,12 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../core/api_client.dart';
 import '../core/smooth_page_route.dart';
 import '../core/storage/app_storage.dart';
+import '../models/payment_models.dart';
 import '../models/ticket_order.dart';
 import '../services/ticket_service.dart';
 import '../services/travel_api.dart';
 import 'eticket_view_page.dart';
+import 'online_payment_page.dart';
+import 'payment_proof_form.dart';
 import 'widgets/skeleton_view.dart';
 
 /// Elysian Horizon — Halaman Tiket Saya (Tiket, Riwayat Order, Detail Order)
@@ -33,7 +37,7 @@ class TicketPage extends StatefulWidget {
   State<TicketPage> createState() => _TicketPageState();
 }
 
-class _TicketPageState extends State<TicketPage> {
+class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
   late final PageController _pageController;
   int _currentTab = 0;
   bool _isLoading = false;
@@ -42,6 +46,9 @@ class _TicketPageState extends State<TicketPage> {
   List<TicketOrder> _completedTickets = [];
   TicketOrder? _selectedTicket;
   bool _openedFromTicketPage = false;
+  PaymentInfo? _paymentInfo;
+  bool _onlineSyncFailed = false;
+  String _onlineSyncNotice = '';
 
   static const Color _gold = Color(0xFFECC485);
   static const Color _ink = Color(0xFF1F1F1F);
@@ -53,7 +60,16 @@ class _TicketPageState extends State<TicketPage> {
     _isLoading = widget.isLoading;
     _currentTab = widget.initialTab.clamp(0, 2);
     _pageController = PageController(initialPage: _currentTab);
+    WidgetsBinding.instance.addObserver(this);
     _loadTickets();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || widget.api == null) return;
+    _syncOpenOnlinePayments().then((reload) {
+      if (reload && mounted) _loadTickets(syncOnline: false);
+    });
   }
 
   @override
@@ -76,15 +92,31 @@ class _TicketPageState extends State<TicketPage> {
     });
   }
 
-  Future<void> _loadTickets() async {
+  Future<void> _loadTickets({bool syncOnline = true}) async {
     if (widget.api == null) {
       _activeTickets = TicketService.instance.getActiveTickets();
       _completedTickets = TicketService.instance.getCompletedTickets();
     } else {
       final bookings = await widget.api!.myBookings();
       final orders = bookings.map(_fromBooking).toList();
-      _activeTickets = orders.where((t) => const {'new', 'booked', 'confirmed'}.contains(t.status)).toList();
-      _completedTickets = orders.where((t) => const {'completed', 'cancelled'}.contains(t.status)).toList();
+      _activeTickets = orders
+          .where((t) => const {'new', 'booked', 'confirmed'}.contains(t.status))
+          .toList();
+      _completedTickets = orders
+          .where((t) => const {'completed', 'cancelled'}.contains(t.status))
+          .toList();
+      try {
+        _paymentInfo = await widget.api!.paymentInfo();
+      } catch (_) {
+        _paymentInfo = null;
+      }
+      if (syncOnline) {
+        final reloadNeeded = await _syncOpenOnlinePayments();
+        if (reloadNeeded) {
+          await _loadTickets(syncOnline: false);
+          return;
+        }
+      }
     }
 
     if (widget.initialTicketId != null) {
@@ -103,10 +135,86 @@ class _TicketPageState extends State<TicketPage> {
     if (mounted) setState(() {});
   }
 
+  void _replaceTicket(TicketOrder updated) {
+    void replaceIn(List<TicketOrder> list) {
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].id == updated.id) {
+          list[i] = updated;
+          return;
+        }
+      }
+    }
+
+    replaceIn(_activeTickets);
+    replaceIn(_completedTickets);
+    if (_selectedTicket?.id == updated.id) {
+      _selectedTicket = updated;
+    }
+  }
+
+  /// Sinkron status transaksi online saat layar Tiket dibuka / app resume.
+  /// `synced=false` mempertahankan status terakhir dan menawarkan cek ulang.
+  Future<bool> _syncOpenOnlinePayments() async {
+    final api = widget.api;
+    if (api == null) return false;
+    final all = [..._activeTickets, ..._completedTickets];
+    final open = all
+        .where((t) =>
+            t.openOnlinePayment != null &&
+            t.openOnlinePayment!.orderId.isNotEmpty &&
+            t.openOnlinePayment!.isPending)
+        .toList();
+    var reloadNeeded = false;
+    var failed = false;
+    var notice = '';
+    for (final ticket in open) {
+      final orderId = ticket.openOnlinePayment!.orderId;
+      try {
+        final result = await api.syncOnlinePayment(orderId);
+        if (!result.synced) {
+          failed = true;
+          notice = result.message.isNotEmpty
+              ? result.message
+              : 'Status pembayaran online belum dapat disinkronkan.';
+          continue;
+        }
+        failed = false;
+        notice = '';
+        final updated = ticket.copyWith(openOnlinePayment: result.payment);
+        _replaceTicket(updated);
+        if (result.payment.status != 'pending') reloadNeeded = true;
+      } on ApiException catch (e) {
+        failed = true;
+        notice = e.message;
+      } catch (_) {
+        failed = true;
+        notice = 'Gagal memeriksa status pembayaran online.';
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _onlineSyncFailed = failed;
+        _onlineSyncNotice = notice;
+      });
+    }
+    return reloadNeeded;
+  }
+
   TicketOrder _fromBooking(Map<String, dynamic> booking) {
     final rawDate = (booking['preferred_date'] ?? booking['created_at'])?.toString();
     final date = rawDate == null ? null : DateTime.tryParse(rawDate);
     final packageName = (booking['package_name'] ?? '-').toString();
+    final rawBilling = booking['billing'];
+    final billing =
+        rawBilling is Map ? Map<String, dynamic>.from(rawBilling) : null;
+    double? numOrNull(dynamic value) => value is num ? value.toDouble() : null;
+    OnlinePayment? openOnline;
+    final rawOpen = billing?['open_online_payment'];
+    if (rawOpen is Map) {
+      openOnline = OnlinePayment.fromJson(Map<String, dynamic>.from(rawOpen));
+    }
+    final paymentStatus = billing?['payment_status']?.toString();
+    final paymentStatusLabel = billing?['payment_status_label']?.toString();
     return TicketOrder(
       id: (booking['booking_code'] ?? booking['id'] ?? '-').toString(),
       route: packageName,
@@ -123,6 +231,16 @@ class _TicketPageState extends State<TicketPage> {
       passengerName: (booking['customer_name'] ?? '-').toString(),
       imageUrl: 'assets/images/Background.webp',
       createdAt: date,
+      bookingId: (booking['id'] as num?)?.toInt(),
+      paymentStatus: paymentStatus,
+      paymentStatusLabel: paymentStatusLabel,
+      totalPrice: numOrNull(billing?['total_price']),
+      paidAmount: numOrNull(billing?['paid_amount']),
+      remainingAmount: numOrNull(billing?['remaining_amount']),
+      serverPaymentMethod: booking['payment_method']?.toString(),
+      paidAt: booking['paid_at']?.toString(),
+      openOnlinePayment: openOnline,
+      canCancel: booking['can_cancel'] == true,
     );
   }
 
@@ -147,6 +265,7 @@ class _TicketPageState extends State<TicketPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pageController.dispose();
     super.dispose();
   }
@@ -249,7 +368,67 @@ class _TicketPageState extends State<TicketPage> {
     }
   }
 
+  String _billingStatusLabel(TicketOrder ticket) {
+    final label = (ticket.paymentStatusLabel ?? '').trim();
+    final remaining = ticket.remainingAmount;
+    if (ticket.paymentStatus == 'paid') {
+      // status paid saja tidak cukup untuk mengklaim lunas tanpa sisa tagihan.
+      if (remaining == null || remaining > 0) return 'Masih ada sisa tagihan';
+      return label.isNotEmpty ? label : 'Lunas';
+    }
+    if (label.isNotEmpty && label != 'Lunas') return label;
+    if (remaining != null && remaining > 0) {
+      return (ticket.paidAmount ?? 0) > 0 ? 'Dibayar sebagian' : 'Belum dibayar';
+    }
+    return ticket.isPendingPayment ? 'Menunggu Pembayaran' : ticket.statusLabel;
+  }
+
+  Future<void> _openManualProof(TicketOrder ticket) async {
+    final api = widget.api;
+    final bookingId = ticket.bookingId;
+    if (api == null || bookingId == null) return;
+    await Navigator.of(context).push(
+      SmoothPageRoute(
+        page: PaymentProofPage(
+          api: api,
+          bookingId: bookingId,
+          initialAmount: ticket.remainingAmount?.round(),
+          onSubmitted: (_) {
+            if (mounted) _loadTickets(syncOnline: false);
+          },
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await _loadTickets();
+  }
+
+  Future<void> _openOnlineCheckout(
+    TicketOrder ticket, {
+    required String purpose,
+    bool continueOpen = false,
+  }) async {
+    final api = widget.api;
+    final bookingId = ticket.bookingId;
+    if (api == null || bookingId == null) return;
+    final existing = continueOpen ? ticket.openOnlinePayment : null;
+    await Navigator.of(context).push(
+      SmoothPageRoute(
+        page: OnlinePaymentCheckoutPage(
+          api: api,
+          bookingId: bookingId,
+          purpose: existing?.purpose ?? purpose,
+          openPayment: existing,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await _loadTickets();
+  }
+
   void _showPaymentProofDialog(TicketOrder ticket) {
+    final statusText = _billingStatusLabel(ticket);
+    final method = (ticket.serverPaymentMethod ?? '').trim();
     showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
@@ -285,10 +464,18 @@ class _TicketPageState extends State<TicketPage> {
                 ),
                 child: Column(
                   children: [
-                    const Icon(Icons.check_circle_rounded, color: Color(0xFF2E7D32), size: 48),
+                    Icon(
+                      ticket.isPendingPayment
+                          ? Icons.hourglass_top_rounded
+                          : Icons.receipt_long_rounded,
+                      color: ticket.isPendingPayment
+                          ? const Color(0xFFB45309)
+                          : const Color(0xFF15803D),
+                      size: 48,
+                    ),
                     const SizedBox(height: 8),
                     Text(
-                      ticket.isPendingPayment ? 'Menunggu Pembayaran' : 'Transaksi Terverifikasi • Sudah Dibayar',
+                      statusText,
                       textAlign: TextAlign.center,
                       style: GoogleFonts.poppins(fontSize: 13.5, fontWeight: FontWeight.w700, color: _ink),
                     ),
@@ -296,31 +483,41 @@ class _TicketPageState extends State<TicketPage> {
                     _buildProofRow('Order ID', ticket.id),
                     _buildProofRow('Paket', ticket.packageName),
                     _buildProofRow('Nama', ticket.passengerName),
-                    _buildProofRow('Status', ticket.statusLabel),
-                    _buildProofRow('Metode', 'Transfer Bank / Midtrans'),
-                    if (ticket.isPendingPayment) ...[
-                      const SizedBox(height: 16),
-                      ElevatedButton.icon(
-                        onPressed: () async {
-                          await TicketService.instance.updateTicketStatus(ticket.id, 'confirmed');
-                          if (!ctx.mounted) return;
-                          Navigator.pop(ctx);
-                          if (!mounted) return;
-                          setState(() => _loadTickets());
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Pembayaran tiket #${ticket.id} berhasil! Status: Sudah Dibayar'),
-                              backgroundColor: const Color(0xFF2E7D32),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.payment_rounded, size: 16),
-                        label: const Text('Bayar Sekarang', style: TextStyle(fontWeight: FontWeight.bold)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFECC485),
-                          foregroundColor: const Color(0xFF1F1F1F),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                    _buildProofRow('Status', statusText),
+                    _buildProofRow('Metode', method.isEmpty ? 'Belum tercatat' : method),
+                    if (ticket.totalPrice != null)
+                      _buildProofRow('Total Tagihan', 'Rp ${_formatRupiah(ticket.totalPrice!)}'),
+                    if (ticket.paidAmount != null)
+                      _buildProofRow('Sudah Dibayar', 'Rp ${_formatRupiah(ticket.paidAmount!)}'),
+                    if (ticket.remainingAmount != null && ticket.remainingAmount! > 0)
+                      _buildProofRow('Sisa Tagihan', 'Rp ${_formatRupiah(ticket.remainingAmount!)}'),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Pembayaran diverifikasi oleh admin. Unggah bukti transfer atau selesaikan pembayaran online dari Detail Pesanan.',
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.poppins(fontSize: 11.5, color: const Color(0xFF64748B), height: 1.45),
+                    ),
+                    if (ticket.isPendingPayment &&
+                        widget.api != null &&
+                        ticket.bookingId != null &&
+                        _paymentInfo?.showBankOrQris == true) ...[
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          key: const Key('ticket-open-proof-dialog'),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _openManualProof(ticket);
+                          },
+                          icon: const Icon(Icons.upload_file_rounded, size: 16),
+                          label: const Text('Unggah Bukti Pembayaran', style: TextStyle(fontWeight: FontWeight.bold)),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFECC485),
+                            foregroundColor: _ink,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
                         ),
                       ),
                     ],
@@ -332,6 +529,19 @@ class _TicketPageState extends State<TicketPage> {
         ),
       ),
     );
+  }
+
+  String _formatRupiah(double amount) {
+    final str = amount.round().abs().toString();
+    final buffer = StringBuffer();
+    var count = 0;
+    for (var i = str.length - 1; i >= 0; i--) {
+      buffer.write(str[i]);
+      count++;
+      if (count % 3 == 0 && i > 0) buffer.write('.');
+    }
+    final formatted = buffer.toString().split('').reversed.join('');
+    return amount < 0 ? '-$formatted' : formatted;
   }
 
   Widget _buildProofRow(String label, String value) {
@@ -1549,16 +1759,45 @@ class _TicketPageState extends State<TicketPage> {
   }
 
   Widget _buildPaymentCard(TicketOrder ticket) {
+    final statusLabel = _billingStatusLabel(ticket);
+    final method = (ticket.serverPaymentMethod ?? '').trim();
+    final info = _paymentInfo;
+    final online = info?.hasOnlinePayment == true;
+    final manual = info?.showBankOrQris == true;
+    final apiReady = widget.api != null && ticket.bookingId != null;
+    final openPayment = ticket.openOnlinePayment;
+    final hasOpenOnline = openPayment != null &&
+        openPayment.isPending &&
+        openPayment.orderId.isNotEmpty;
+    final remaining = ticket.remainingAmount;
+    final paid = ticket.paidAmount ?? 0;
+    final isCancelled = ticket.isCancelled || ticket.status == 'cancelled';
+    final paidUnknown = ticket.paymentStatus == 'paid' && remaining == null;
+    final fullyPaid = ticket.paymentStatus == 'paid' &&
+        remaining != null &&
+        remaining <= 0;
+    final showOnline = online && apiReady && !hasOpenOnline && !isCancelled && !fullyPaid && !paidUnknown;
+    final showRemaining = showOnline &&
+        remaining != null &&
+        remaining > 0 &&
+        (paid > 0 || ticket.paymentStatus == 'partially_paid');
+    final showFull = showOnline && !showRemaining;
+    final dpAvailable = (info?.downPayment?.amountPerPerson ?? 0) > 0;
+    final showDp = showFull && dpAvailable && paid <= 0;
+    final pendingManualUpload = ticket.isPendingPayment;
+    final showManual = manual &&
+        apiReady &&
+        !isCancelled &&
+        !fullyPaid &&
+        ticket.paymentStatus != 'waiting_verification';
+    final nothingAvailable = info != null && !online && !manual;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           'Pembayaran',
-          style: GoogleFonts.poppins(
-            fontSize: 14,
-            fontWeight: FontWeight.w700,
-            color: _ink,
-          ),
+          style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w700, color: _ink),
         ),
         const SizedBox(height: 10),
         Container(
@@ -1575,62 +1814,191 @@ class _TicketPageState extends State<TicketPage> {
             ],
           ),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildDetailRow('Metode', ticket.paymentMethod),
-              const Divider(height: 20, thickness: 0.8),
-              _buildDetailRow('Tanggal Bayar', '02 Jan 2026 · 14:20'),
-              const Divider(height: 20, thickness: 0.8),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Status',
-                    style: GoogleFonts.poppins(
-                      fontSize: 12,
-                      color: Colors.grey.shade600,
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE8F5E9),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      'Lunas',
-                      style: GoogleFonts.poppins(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF2E7D32),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const Divider(height: 24, thickness: 1.2),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Total Dibayar',
-                    style: GoogleFonts.poppins(
-                      fontSize: 13,
-                      color: Colors.grey.shade700,
-                    ),
-                  ),
+                  Text('Status', style: GoogleFonts.poppins(fontSize: 12, color: Colors.grey.shade600)),
                   Flexible(
-                    child: Text(
-                      ticket.totalPaidFormatted,
-                      textAlign: TextAlign.right,
-                      style: GoogleFonts.poppins(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: _ink,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF3CD),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        statusLabel,
+                        key: const Key('ticket-payment-status'),
+                        textAlign: TextAlign.right,
+                        style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.w700, color: const Color(0xFF856404)),
                       ),
                     ),
                   ),
                 ],
               ),
+              if (method.isNotEmpty) ...[
+                const Divider(height: 20, thickness: 0.8),
+                _buildDetailRow('Metode', method),
+              ],
+              if (ticket.totalPrice != null) ...[
+                const Divider(height: 20, thickness: 0.8),
+                _buildDetailRow('Total Tagihan', 'Rp ${_formatRupiah(ticket.totalPrice!)}'),
+              ],
+              if (ticket.paidAmount != null) ...[
+                const Divider(height: 20, thickness: 0.8),
+                _buildDetailRow('Sudah Dibayar', 'Rp ${_formatRupiah(ticket.paidAmount!)}'),
+              ],
+              if (ticket.remainingAmount != null) ...[
+                const Divider(height: 20, thickness: 0.8),
+                _buildDetailRow('Sisa Tagihan', 'Rp ${_formatRupiah(ticket.remainingAmount!)}'),
+              ],
+              if (openPayment != null && hasOpenOnline) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFFDE68A)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Pembayaran online menunggu',
+                        style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w700, color: const Color(0xFF7C5A16)),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${openPayment.orderId} · ${openPayment.statusLabel.isNotEmpty ? openPayment.statusLabel : openPayment.status}',
+                        key: const Key('ticket-online-open-info'),
+                        style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF7C5A16)),
+                      ),
+                      if (apiReady && openPayment.redirectUrl != null && openPayment.redirectUrl!.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        ElevatedButton(
+                          key: const Key('ticket-online-continue'),
+                          onPressed: () => _openOnlineCheckout(
+                            ticket,
+                            purpose: openPayment.purpose,
+                            continueOpen: true,
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFDCAE68),
+                            foregroundColor: _ink,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                          child: Text('Lanjutkan Pembayaran', style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+              if (_onlineSyncFailed) ...[
+                const SizedBox(height: 12),
+                Container(
+                  key: const Key('ticket-online-unsynced'),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFFDE68A)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Status pembayaran online belum dapat disinkronkan. Status terakhir dipertahankan.',
+                        style: GoogleFonts.poppins(fontSize: 11.5, fontWeight: FontWeight.w600, color: const Color(0xFF7C5A16), height: 1.4),
+                      ),
+                      if (_onlineSyncNotice.trim().isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Text(_onlineSyncNotice, style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF7C5A16))),
+                        ),
+                      TextButton(
+                        key: const Key('ticket-online-retry-sync'),
+                        onPressed: () => _loadTickets(syncOnline: true),
+                        style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                        child: const Text('Cek Ulang'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (nothingAvailable) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Pembayaran belum tersedia. Tagihan dan riwayat pesanan tetap dapat dibaca.',
+                  key: const Key('ticket-payment-unavailable'),
+                  style: GoogleFonts.poppins(fontSize: 11.5, color: const Color(0xFF64748B), height: 1.45),
+                ),
+              ],
+              if (showRemaining) ...[
+                const SizedBox(height: 12),
+                ElevatedButton(
+                  key: const Key('ticket-online-remaining'),
+                  onPressed: () => _openOnlineCheckout(ticket, purpose: 'remaining'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFDCAE68),
+                    foregroundColor: _ink,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: Text('Lunasi Sisa', style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w700)),
+                ),
+              ],
+              if (showFull) ...[
+                const SizedBox(height: 12),
+                ElevatedButton(
+                  key: const Key('ticket-online-full'),
+                  onPressed: () => _openOnlineCheckout(ticket, purpose: 'full'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFDCAE68),
+                    foregroundColor: _ink,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: Text('Bayar Online', style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w700)),
+                ),
+              ],
+              if (showDp) ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  key: const Key('ticket-online-dp'),
+                  onPressed: () => _openOnlineCheckout(ticket, purpose: 'dp'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _ink,
+                    side: const BorderSide(color: Color(0xFFDCAE68)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: Text('Bayar DP', style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w600)),
+                ),
+              ],
+              if (showManual) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const Key('ticket-open-proof'),
+                  onPressed: () => _openManualProof(ticket),
+                  icon: const Icon(Icons.upload_file_rounded, size: 17),
+                  label: Text('Unggah Bukti Pembayaran', style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _ink,
+                    side: const BorderSide(color: Color(0xFFDCAE68)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ],
+              if (showManual && pendingManualUpload) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Bukti transfer akan berstatus menunggu verifikasi admin (bukan langsung lunas).',
+                  style: GoogleFonts.poppins(fontSize: 10.5, color: const Color(0xFF64748B)),
+                ),
+              ],
             ],
           ),
         ),

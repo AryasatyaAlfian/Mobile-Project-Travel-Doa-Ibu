@@ -1,4 +1,5 @@
 import 'models.dart';
+import 'payment_models.dart';
 
 /// Model data untuk pesanan tiket jemaah.
 /// Selaras dengan skema database backend Laravel: status 'new', 'booked', 'completed', 'cancelled'.
@@ -27,6 +28,16 @@ class TicketOrder {
     this.hotelsConfirmed,
     this.airlinesConfirmed,
     this.accommodationUpdatedAt,
+    this.bookingId,
+    this.paymentStatus,
+    this.paymentStatusLabel,
+    this.totalPrice,
+    this.paidAmount,
+    this.remainingAmount,
+    this.serverPaymentMethod,
+    this.paidAt,
+    this.openOnlinePayment,
+    this.canCancel = false,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
@@ -61,6 +72,18 @@ class TicketOrder {
   final bool? hotelsConfirmed;
   final bool? airlinesConfirmed;
   final String? accommodationUpdatedAt;
+
+  /// ID numerik pesanan di server (untuk endpoint pembayaran/cancel).
+  final int? bookingId;
+  final String? paymentStatus;
+  final String? paymentStatusLabel;
+  final double? totalPrice;
+  final double? paidAmount;
+  final double? remainingAmount;
+  final String? serverPaymentMethod;
+  final String? paidAt;
+  final OnlinePayment? openOnlinePayment;
+  final bool canCancel;
   final DateTime createdAt;
 
   bool get isPendingPayment => status == 'new' || status == 'pending';
@@ -111,8 +134,6 @@ class TicketOrder {
   String get whatsappGroupUrl => 'chat.whatsapp.com/JpD15Jan-Doaibu';
   String get tourLeaderName => 'Rizal Hakim';
   String get tourLeaderRole => 'Tour Leader · ${packageName.toLowerCase().contains('japan') ? 'Japan Discovery' : 'Umrah Reguler'}';
-  String get paymentMethod => 'Virtual Account BSI';
-  String get totalPaidFormatted => 'Rp 15.000.000';
   String get roomType => 'Double';
   String get returnDateFormatted => '21 Januari 2026';
 
@@ -140,6 +161,16 @@ class TicketOrder {
     bool? hotelsConfirmed,
     bool? airlinesConfirmed,
     String? accommodationUpdatedAt,
+    int? bookingId,
+    String? paymentStatus,
+    String? paymentStatusLabel,
+    double? totalPrice,
+    double? paidAmount,
+    double? remainingAmount,
+    String? serverPaymentMethod,
+    String? paidAt,
+    OnlinePayment? openOnlinePayment,
+    bool? canCancel,
     DateTime? createdAt,
   }) {
     return TicketOrder(
@@ -166,6 +197,16 @@ class TicketOrder {
       hotelsConfirmed: hotelsConfirmed ?? this.hotelsConfirmed,
       airlinesConfirmed: airlinesConfirmed ?? this.airlinesConfirmed,
       accommodationUpdatedAt: accommodationUpdatedAt ?? this.accommodationUpdatedAt,
+      bookingId: bookingId ?? this.bookingId,
+      paymentStatus: paymentStatus ?? this.paymentStatus,
+      paymentStatusLabel: paymentStatusLabel ?? this.paymentStatusLabel,
+      totalPrice: totalPrice ?? this.totalPrice,
+      paidAmount: paidAmount ?? this.paidAmount,
+      remainingAmount: remainingAmount ?? this.remainingAmount,
+      serverPaymentMethod: serverPaymentMethod ?? this.serverPaymentMethod,
+      paidAt: paidAt ?? this.paidAt,
+      openOnlinePayment: openOnlinePayment ?? this.openOnlinePayment,
+      canCancel: canCancel ?? this.canCancel,
       createdAt: createdAt ?? this.createdAt,
     );
   }
@@ -194,6 +235,15 @@ class TicketOrder {
         if (hotelsConfirmed != null) 'hotels_confirmed': hotelsConfirmed,
         if (airlinesConfirmed != null) 'airlines_confirmed': airlinesConfirmed,
         if (accommodationUpdatedAt != null) 'accommodation_updated_at': accommodationUpdatedAt,
+        if (bookingId != null) 'booking_id': bookingId,
+        if (paymentStatus != null) 'payment_status': paymentStatus,
+        if (paymentStatusLabel != null) 'payment_status_label': paymentStatusLabel,
+        if (totalPrice != null) 'total_price': totalPrice,
+        if (paidAmount != null) 'paid_amount': paidAmount,
+        if (remainingAmount != null) 'remaining_amount': remainingAmount,
+        if (serverPaymentMethod != null) 'server_payment_method': serverPaymentMethod,
+        if (paidAt != null) 'paid_at': paidAt,
+        if (canCancel) 'can_cancel': canCancel,
         'created_at': createdAt.toIso8601String(),
       };
 
@@ -233,6 +283,15 @@ class TicketOrder {
       hotelsConfirmed: json['hotels_confirmed'] as bool?,
       airlinesConfirmed: json['airlines_confirmed'] as bool?,
       accommodationUpdatedAt: json['accommodation_updated_at'] as String?,
+      bookingId: (json['booking_id'] as num?)?.toInt(),
+      paymentStatus: json['payment_status'] as String?,
+      paymentStatusLabel: json['payment_status_label'] as String?,
+      totalPrice: (json['total_price'] as num?)?.toDouble(),
+      paidAmount: (json['paid_amount'] as num?)?.toDouble(),
+      remainingAmount: (json['remaining_amount'] as num?)?.toDouble(),
+      serverPaymentMethod: json['server_payment_method'] as String?,
+      paidAt: json['paid_at'] as String?,
+      canCancel: json['can_cancel'] == true,
       createdAt: json['created_at'] != null ? DateTime.tryParse(json['created_at'] as String) : null,
     );
   }
