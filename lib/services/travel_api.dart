@@ -102,6 +102,20 @@ class TrackerResult {
 
 
 /// Semua endpoint REST API `/api/v1` yang dipakai aplikasi mobile.
+enum SosCancelStatus { cancelled, none, rejected, failed }
+
+class SosCancelOutcome {
+  const SosCancelOutcome(this.status, {this.message = '', this.report});
+
+  final SosCancelStatus status;
+  final String message;
+  final Map<String, dynamic>? report;
+
+  bool get isCancelled => status == SosCancelStatus.cancelled;
+  int? get reportId => (report?['id'] as num?)?.toInt();
+  String? get reportStatus => report?['status'] as String?;
+}
+
 class TravelApi {
   TravelApi([ApiClient? client]) : client = client ?? ApiClient();
 
@@ -1020,4 +1034,71 @@ class TravelApi {
 
   /// Backend: GET /api/v1/documents/{id}/content (Bearer token).
   Future<List<int>> downloadDocument(int id) => client.getBytes('/documents/$id/content');
+
+  Future<SosCancelOutcome> cancelActiveSos() async {
+    try {
+      final json = await client.post('/me/sos/cancel');
+      final message = (json['message'] as String?)?.trim() ?? '';
+      final data = json['data'];
+      if (data == null) {
+        return SosCancelOutcome(
+          SosCancelStatus.none,
+          message: message.isEmpty
+              ? 'Tidak ada SOS aktif untuk dibatalkan.'
+              : message,
+        );
+      }
+      if (data is! Map) {
+        return const SosCancelOutcome(
+          SosCancelStatus.failed,
+          message: 'Respons pembatalan SOS dari server tidak valid.',
+        );
+      }
+      final report = data.cast<String, dynamic>();
+      final id = (report['id'] as num?)?.toInt();
+      if (id == null || id <= 0) {
+        return const SosCancelOutcome(
+          SosCancelStatus.failed,
+          message: 'Respons pembatalan SOS tidak memuat id laporan.',
+        );
+      }
+      return SosCancelOutcome(
+        SosCancelStatus.cancelled,
+        message: message.isEmpty ? 'Panggilan darurat dibatalkan.' : message,
+        report: report,
+      );
+    } on ApiException catch (e) {
+      switch (e.statusCode) {
+        case 401:
+          return const SosCancelOutcome(
+            SosCancelStatus.failed,
+            message: 'Sesi berakhir. Masuk ulang lalu coba batalkan kembali.',
+          );
+        case 403:
+          return const SosCancelOutcome(
+            SosCancelStatus.rejected,
+            message: 'Akun ini tidak berhak membatalkan SOS.',
+          );
+        case 422:
+          return SosCancelOutcome(
+            SosCancelStatus.rejected,
+            message: e.message.trim().isEmpty
+                ? 'Pembatalan SOS tidak dapat diproses.'
+                : e.message.trim(),
+          );
+        default:
+          return SosCancelOutcome(
+            SosCancelStatus.failed,
+            message: e.statusCode == null
+                ? 'Pembatalan SOS gagal. Periksa koneksi lalu coba lagi.'
+                : 'Pembatalan SOS gagal (${e.statusCode}). Coba lagi.',
+          );
+      }
+    } catch (_) {
+      return const SosCancelOutcome(
+        SosCancelStatus.failed,
+        message: 'Pembatalan SOS gagal. Periksa koneksi lalu coba lagi.',
+      );
+    }
+  }
 }
