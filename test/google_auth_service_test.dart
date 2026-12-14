@@ -78,10 +78,14 @@ void main() {
       code: GoogleSignInExceptionCode.clientConfigurationError,
       description: 'test-only-private-detail',
     ): 'Konfigurasi login Google belum sesuai. Hubungi pengelola aplikasi.',
+    // package + SHA-1 APK yang belum terdaftar muncul sebagai
+    // providerConfigurationError; pesannya TIDAK boleh menyalahkan Play Services
+    // saja, karena akar masalahnya adalah konfigurasi OAuth build.
     const GoogleSignInException(
       code: GoogleSignInExceptionCode.providerConfigurationError,
       description: 'test-only-private-detail',
-    ): 'Layanan Google tidak tersedia di perangkat ini. Periksa Google Play Services.',
+    ): 'Login Google belum siap pada build ini (konfigurasi OAuth tidak cocok). '
+        'Periksa Google Play Services, atau laporkan versi aplikasi ini ke pengelola.',
     const GoogleSignInException(
       code: GoogleSignInExceptionCode.interrupted,
       description: 'test-only-private-detail',
