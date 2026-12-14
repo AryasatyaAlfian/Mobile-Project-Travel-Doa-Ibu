@@ -221,6 +221,11 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     setState(() => _sosSending = false);
     if (outcome == null) return;
     if (outcome.isSuccess) {
+      setState(() {
+        _isSosActive = true;
+        _sosDeliveryPhase = SosDeliveryPhase.sent;
+        _sosDurationSeconds = 0;
+      });
       _showSosSnack(
         outcome.status == SosSendStatus.replayed
             ? 'SOS sebelumnya sudah pernah diterima server.'
@@ -519,15 +524,62 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
         muthawwifName: _muthawwifName,
       );
 
+  bool get _sosEngaged => _sosDeliveryPhase != null;
+  bool get _sosSendingNow =>
+      _sosSending || _sosDeliveryPhase == SosDeliveryPhase.sending;
+  bool get _sosFailed => _sosDeliveryPhase == SosDeliveryPhase.failed;
+  bool get _sosButtonEnabled => !_sosSendingNow && !_isSosActive;
+
+  Future<bool?> _confirmSosSend({required bool hasLocation}) {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const Key('sos-confirm-dialog'),
+        title: const Text('Kirim Panggilan Darurat?'),
+        content: Text(
+          hasLocation
+              ? 'Ini mengirim lokasi Anda ke petugas dan muthawwif. '
+                  'Laporan darurat tidak dapat ditarik kembali setelah terkirim.'
+              : 'Lokasi Anda saat ini tidak tersedia. Laporan darurat tetap '
+                  'dikirim ke petugas tanpa koordinat dan tidak dapat ditarik '
+                  'kembali setelah terkirim.',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('sos-confirm-cancel'),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            key: const Key('sos-confirm-send'),
+            style: FilledButton.styleFrom(backgroundColor: _red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Kirim SOS'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _triggerSos() async {
+    if (!_sosButtonEnabled) return;
     final deviceFix = _deviceLocation;
     final coords = deviceFix ?? _trackerLocation;
     // Saat jatuh ke lokasi tracker (GPS perangkat tidak tersedia), bawa waktu
     // fix aslinya agar server bisa menandai lokasi usang; jangan mengaku "now".
     final recordedAt = deviceFix != null ? DateTime.now() : _trackerFixAt;
-    if (_sosSending) return;
+
+    // Konfirmasi eksplisit sebelum mengirim laporan. Retry setelah gagal
+    // memakai intent/kunci yang sama dan sudah dikonfirmasi pengguna, jadi
+    // tombol "Coba lagi" langsung mengirim ulang laporan tersebut.
+    if (!_sosFailed) {
+      final confirmed = await _confirmSosSend(hasLocation: coords != null);
+      if (confirmed != true || !mounted) return;
+    }
+
     setState(() {
-      _isSosActive = true;
+      // Status terkirim HANYA di-set setelah server membalas 2xx.
+      _isSosActive = false;
       _sosDurationSeconds = 0;
       _sosSending = true;
       _sosDeliveryPhase = SosDeliveryPhase.sending;
@@ -555,8 +607,10 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     );
     if (!outcome.isSuccess) {
       if (!mounted) return;
+      _sosTimer?.cancel();
       setState(() {
         _sosSending = false;
+        _isSosActive = false;
         _sosDeliveryPhase = SosDeliveryPhase.failed;
       });
       _showSosSnack(
@@ -568,6 +622,7 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       _sosSending = false;
+      _isSosActive = true;
       _sosDeliveryPhase = SosDeliveryPhase.sent;
     });
     _showSosSnack(
@@ -579,24 +634,39 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
   }
 
   void _cancelSos() {
+    if (_sosSendingNow) {
+      _showSosSnack(
+        'SOS sedang dikirim. Tunggu hasil dari server.',
+        background: const Color(0xFF64748B),
+      );
+      return;
+    }
     _sosTimer?.cancel();
+    if (_isSosActive || _sosDeliveryPhase == SosDeliveryPhase.sent) {
+      // Laporan sudah ada di server dan tidak ada endpoint pembatalan.
+      // Jangan pernah mengaku laporan dibatalkan; hentikan timer lokal saja.
+      setState(() {
+        _isSosActive = true;
+        _sosDeliveryPhase = SosDeliveryPhase.sent;
+        _sosDurationSeconds = 0;
+      });
+      _showSosSnack(
+        'SOS sudah terkirim ke petugas dan tidak dapat dibatalkan dari aplikasi.',
+        background: const Color(0xFF64748B),
+      );
+      return;
+    }
+    // Belum pernah diterima server (gagal): tutup tampilan lokal. Tidak ada
+    // laporan yang perlu dibatalkan, jadi jangan tampilkan pesan "Dibatalkan".
     setState(() {
       _isSosActive = false;
       _sosDurationSeconds = 0;
       _sosSending = false;
       _sosDeliveryPhase = null;
     });
-
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Panggilan Darurat Dibatalkan.',
-          style: GoogleFonts.poppins(fontSize: 13),
-        ),
-        backgroundColor: const Color(0xFF64748B),
-        duration: const Duration(seconds: 2),
-      ),
+    _showSosSnack(
+      'SOS belum terkirim ke petugas. Tampilan SOS ditutup.',
+      background: const Color(0xFF64748B),
     );
   }
 
@@ -879,8 +949,8 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
                     key: const Key('maps-header-column'),
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (_isSosActive) ...[
-                        // Floating Banner SOS Terkirim (Sesuai Figma Lampiran SOS Aktif)
+                      if (_sosEngaged) ...[
+                        // Floating Banner SOS (sesuai fase pengiriman sebenarnya)
                         _buildSosTopBanner(),
                         const SizedBox(height: 10),
                       ] else ...[
@@ -948,7 +1018,8 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
 
                     // Tombol Tengah: SOS Utama (Besar & Merah dengan glow halo)
                     GestureDetector(
-                      onTap: _isSosActive ? null : _triggerSos,
+                      key: const Key('sos-button'),
+                      onTap: _sosButtonEnabled ? _triggerSos : null,
                       child: Container(
                         width: 72,
                         height: 72,
@@ -964,41 +1035,7 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
                             ),
                           ],
                         ),
-                        child: Center(
-                          child: _isSosActive
-                              ? Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      'SOS',
-                                      style: GoogleFonts.poppins(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.white,
-                                        height: 1.0,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '✓ Terkirim',
-                                      style: GoogleFonts.poppins(
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ],
-                                )
-                              : Text(
-                                  'SOS',
-                                  textAlign: TextAlign.center,
-                                  style: GoogleFonts.poppins(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w800,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                        ),
+                        child: Center(child: _buildSosButtonLabel()),
                       ),
                     ),
 
@@ -1021,7 +1058,7 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
             ),
 
             // 4. Floating Check In Button (HANYA saat SOS tidak aktif)
-            if (!_isSosActive)
+            if (!_sosEngaged)
               Positioned(
                 left: 0,
                 right: 0,
@@ -1069,8 +1106,8 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
                 ),
               ),
 
-            // 5. Floating SOS Alert Card (HANYA saat SOS aktif - Berada di atas container krem)
-            if (_isSosActive)
+            // 5. Floating SOS Alert Card (selama pengiriman/gagal/terkirim)
+            if (_sosEngaged)
               Positioned(
                 left: 20,
                 right: 20,
@@ -1112,7 +1149,11 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
                               children: [
                                 Flexible(
                                   child: Text(
-                                    'SOS aktif',
+                                    _sosFailed
+                                        ? 'SOS belum terkirim'
+                                        : _sosSendingNow
+                                            ? 'SOS sedang dikirim'
+                                            : 'SOS aktif',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: GoogleFonts.poppins(
@@ -1142,12 +1183,11 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              _sosDeliveryPhase == SosDeliveryPhase.failed
+                              _sosFailed
                                   ? 'Belum terkirim — ketuk SOS untuk mencoba lagi'
-                                  : _sosDeliveryPhase ==
-                                          SosDeliveryPhase.sending
+                                  : _sosSendingNow
                                       ? 'Mengirim laporan ke server...'
-                                      : 'Menunggu respon mutawwif...',
+                                      : 'Menunggu tanggapan petugas...',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: GoogleFonts.poppins(
@@ -1188,6 +1228,49 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     );
   }
 
+  /// Label tombol SOS mengikuti fase pengiriman yang sebenarnya: "✓ Terkirim"
+  /// hanya setelah server membalas 2xx, "COBA LAGI" saat gagal (tombol aktif).
+  Widget _buildSosButtonLabel() {
+    Widget twoLines(String subtitle, {double subtitleSize = 9.5}) {
+      return Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            'SOS',
+            style: GoogleFonts.poppins(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+              height: 1.0,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            style: GoogleFonts.poppins(
+              fontSize: subtitleSize,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (_sosSendingNow) return twoLines('MENGIRIM...', subtitleSize: 7.5);
+    if (_isSosActive) return twoLines('✓ Terkirim');
+    if (_sosFailed) return twoLines('COBA LAGI');
+    return Text(
+      'SOS',
+      textAlign: TextAlign.center,
+      style: GoogleFonts.poppins(
+        fontSize: 18,
+        fontWeight: FontWeight.w800,
+        color: Colors.white,
+      ),
+    );
+  }
+
   /// Top Banner saat SOS Aktif Sesuai Figma Prototype.
   /// Teks mengikuti keadaan pengiriman yang sebenarnya, bukan selalu "terkirim".
   Widget _buildSosTopBanner() {
@@ -1203,14 +1286,12 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
         ? 'SOS tersimpan di perangkat'
         : sending
             ? 'Menghubungi server...'
-            : _activeLocation == null
-                ? 'Laporan darurat diterima server'
-                : 'Lokasi Sudah Dikirimkan ke Mutawwif';
+            : 'Laporan darurat diterima server';
     final body = failed
         ? 'Ketuk SOS lagi untuk mengirim ulang laporan yang sama. Jangan tutup aplikasi.'
         : sending
             ? 'Tetap tenang. Laporan sedang dikirim ke server.'
-            : 'Tetap tenang dan tunggu di tempat. $_muthawwifName akan segera menghubungi Anda.';
+            : 'Tetap tenang dan tunggu di tempat. Petugas akan menindaklanjuti laporan Anda.';
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
