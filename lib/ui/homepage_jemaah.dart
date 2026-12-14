@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../models/models.dart';
 import '../services/travel_api.dart';
 import 'assistant/assistant_panel.dart';
+import 'assistant/mascot_launcher.dart';
 import 'package_detail_page.dart';
 
 /// Home page sesuai Figma "homepage" (lebar 402).
@@ -114,17 +115,15 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
       child: Scaffold(
         backgroundColor: _bg,
         floatingActionButton: Padding(
-          padding: const EdgeInsets.only(bottom: 96),
-          child: FloatingActionButton.extended(
-            heroTag: 'assistant-launcher',
-          onPressed: () => showAssistantPanel(
-            context,
-            api: widget.api,
-            userName: TravelApi.currentUser?.name,
-            onViewPackages: widget.onExplorePackages,
-          ),
-            icon: const Icon(Icons.support_agent, size: 20),
-            label: const Text('Tanya Asisten'),
+          // 57 (navbar) + margin + jarak aman: maskot tidak menutup navbar.
+          padding: const EdgeInsets.only(bottom: 96, right: 4),
+          child: MascotLauncher(
+            onOpen: () => showAssistantPanel(
+              context,
+              api: widget.api,
+              userName: TravelApi.currentUser?.name,
+              onViewPackages: widget.onExplorePackages,
+            ),
           ),
         ),
         body: FutureBuilder<List<TravelPackage>>(
