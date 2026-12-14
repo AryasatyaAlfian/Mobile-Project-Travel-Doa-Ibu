@@ -15,6 +15,8 @@ class ApiException implements Exception {
     this.errorCode,
     this.data,
     this.retryAfterSeconds,
+    this.isTimeout = false,
+    this.isNetwork = false,
   });
 
   final String message;
@@ -31,8 +33,25 @@ class ApiException implements Exception {
   /// Nilai `Retry-After` (detik) bila server mengirimkannya dan bisa dibaca.
   final int? retryAfterSeconds;
 
+  /// Permintaan melewati [ApiConfig.timeout] (bukan error HTTP).
+  final bool isTimeout;
+
+  /// Koneksi gagal sebelum server memberi respons HTTP.
+  final bool isNetwork;
+
   @override
   String toString() => message;
+}
+
+/// Respons HTTP yang berhasil (2xx) beserta kode statusnya.
+///
+/// Beberapa endpoint membedakan 201 (baru) dan 200 (dipakai ulang), sehingga
+/// body saja tidak cukup.
+class ApiResponse {
+  const ApiResponse({required this.statusCode, required this.body});
+
+  final int statusCode;
+  final Map<String, dynamic> body;
 }
 
 /// Wrapper tipis di atas package:http: JSON, token Bearer, dan error handling.
@@ -69,6 +88,16 @@ class ApiClient {
   Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]) {
     return _send(() => _http.post(_uri(path), headers: _headers(), body: jsonEncode(body ?? {}),
       ),
+    );
+  }
+
+  /// POST yang mempertahankan kode status HTTP (201 vs 200) beserta body.
+  Future<ApiResponse> postWithStatus(String path, [Map<String, dynamic>? body]) {
+    return _sendResponse(() => _http.post(
+          _uri(path),
+          headers: _headers(),
+          body: jsonEncode(body ?? {}),
+        ),
     );
   }
 
@@ -124,9 +153,9 @@ class ApiClient {
       final streamed = await request.send().timeout(ApiConfig.timeout);
       response = await http.Response.fromStream(streamed);
     } on TimeoutException {
-      throw ApiException('Unggahan melewati batas waktu. Coba lagi.');
+      throw ApiException('Unggahan melewati batas waktu. Coba lagi.', isTimeout: true);
     } catch (_) {
-      throw ApiException('Tidak dapat mengunggah berkas ke server.');
+      throw ApiException('Tidak dapat mengunggah berkas ke server.', isNetwork: true);
     }
 
     final dynamic decoded = response.body.isEmpty ? <String, dynamic>{} : jsonDecode(response.body);
@@ -152,9 +181,9 @@ class ApiClient {
       },
           ).timeout(ApiConfig.timeout);
     } on TimeoutException {
-      throw ApiException('Unduhan melewati batas waktu.');
+      throw ApiException('Unduhan melewati batas waktu.', isTimeout: true);
     } catch (_) {
-      throw ApiException('Tidak dapat mengunduh berkas.');
+      throw ApiException('Tidak dapat mengunduh berkas.', isNetwork: true);
     }
     if (response.statusCode >= 200 && response.statusCode < 300) {
       return response.bodyBytes;
@@ -175,14 +204,18 @@ class ApiClient {
       };
 
   Future<Map<String, dynamic>> _send(Future<http.Response> Function() request,
+  ) async =>
+      (await _sendResponse(request)).body;
+
+  Future<ApiResponse> _sendResponse(Future<http.Response> Function() request,
   ) async {
     final http.Response response;
     try {
       response = await request().timeout(ApiConfig.timeout);
     } on TimeoutException {
-      throw ApiException('Server tidak merespons. Coba lagi.');
+      throw ApiException('Server tidak merespons. Coba lagi.', isTimeout: true);
     } catch (_) {
-      throw ApiException('Tidak dapat terhubung ke server ($_baseUrl).');
+      throw ApiException('Tidak dapat terhubung ke server ($_baseUrl).', isNetwork: true);
     }
 
     final dynamic decoded;
@@ -197,7 +230,9 @@ class ApiClient {
     }
     final body = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{'data': decoded};
 
-    if (response.statusCode >= 200 && response.statusCode < 300) return body;
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return ApiResponse(statusCode: response.statusCode, body: body);
+    }
 
     return _throwApiError(response, body);
   }
