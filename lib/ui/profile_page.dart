@@ -13,6 +13,7 @@ import 'profile_settings_page.dart';
 import 'jemaah_services_pages.dart';
 import 'widgets/skeleton_view.dart';
 import 'widgets/floating_nav_metrics.dart';
+import 'sos/sos_pages.dart';
 
 /// Halaman Profil Utama Pengguna (Profile)
 /// Layout 1:1 Presisi Sesuai Figma Prototype Profile:
@@ -483,6 +484,16 @@ class _ProfilePageState extends State<ProfilePage> {
                           title: 'Dokumen Saya',
                           subtitle: 'Paspor, KTP, KK, dan pas foto',
                           onTap: () => Navigator.push(context, SmoothPageRoute(page: DocumentsPage(api: widget.api),
+                              ),
+                            ),
+                        ),
+                      if (!isStaff)
+                        _buildMenuCard(
+                          cardKey: const Key('profile-menu-sos-status'),
+                          icon: Icons.health_and_safety_outlined,
+                          title: 'Status SOS Saya',
+                          subtitle: 'Lihat status laporan darurat Anda',
+                          onTap: () => Navigator.push(context, SmoothPageRoute(page: SosStatusPage(api: widget.api),
                               ),
                             ),
                         ),

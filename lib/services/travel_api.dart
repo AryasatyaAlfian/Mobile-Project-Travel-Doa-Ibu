@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/api_client.dart';
 import '../core/storage/app_storage.dart';
+import 'assistant_memory.dart';
 import '../models/models.dart';
 
 /// Status hasil `GET /me/tracker`.
@@ -382,6 +383,7 @@ class TravelApi {
         await client.post('/auth/logout');
       } catch (_) {}
     }
+    AssistantConversationMemory.shared.clearAll();
   }
 
   // ---- Lupa Password (Terintegrasi REST API /auth/password/*) ----
