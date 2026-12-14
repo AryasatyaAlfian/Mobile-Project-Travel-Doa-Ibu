@@ -71,7 +71,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent['action'], 'acknowledge');
     expect(sent['expected_status'], 'received');
-    expect(find.textContaining('ditandai ditanggapi'), findsOneWidget);
+    expect(find.textContaining('Status laporan diperbarui server: Ditanggapi petugas'), findsOneWidget);
   });
 
   testWidgets('resolve hanya untuk status acknowledged', (tester) async {
