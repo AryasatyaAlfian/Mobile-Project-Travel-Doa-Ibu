@@ -3,6 +3,8 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../core/smooth_page_route.dart';
 import '../../models/muthawwif_models.dart';
+import '../../services/muthawwif_group_discovery.dart';
+import '../../services/muthawwif_group_source.dart';
 import '../../services/travel_api.dart';
 import 'muthawwif_group_detail_page.dart';
 import 'muthawwif_itinerary_page.dart';
@@ -33,6 +35,10 @@ class _MuthawwifHomePageState extends State<MuthawwifHomePage> {
   MuthawwifGroupInfo? _groupInfo;
   bool _isLoading = false;
 
+  /// true bila grup tidak tampil karena kegagalan baca, bukan karena kosong.
+  bool _loadFailed = false;
+  String? _loadError;
+
   @override
   void initState() {
     super.initState();
@@ -40,23 +46,39 @@ class _MuthawwifHomePageState extends State<MuthawwifHomePage> {
   }
 
   Future<void> _loadGroupData() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _loadFailed = false;
+      _loadError = null;
+    });
     try {
-      final groups = await widget.api.getDepartures();
+      // Grup yang ditugaskan bisa berangkat di bulan lain; /departures tanpa
+      // parameter hanya berisi bulan berjalan (lihat GroupDiscovery).
+      final discovery =
+          await GroupDiscovery(TravelApiGroupSource(widget.api)).discover();
+      final groups = discovery.groups;
       if (groups.isNotEmpty) {
         _groupInfo = MuthawwifGroupInfo.fromBackend(
           groupData: groups.first,
           fallbackMuthawwifName: widget.api.user?.name,
           fallbackMuthawwifPhone: widget.api.user?.phone,
         );
+      } else if (discovery.historyFailed || discovery.jemaahFailed) {
+        // Kosong karena gagal dibaca bukan "tidak ada penugasan".
+        _loadFailed = true;
+        _loadError = discovery.jemaahFailed && discovery.historyFailed
+            ? 'Tidak dapat memuat riwayat keberangkatan dan daftar jemaah.'
+            : (discovery.jemaahFailed
+                ? 'Tidak dapat memuat daftar jemaah bimbingan.'
+                : 'Tidak dapat memuat riwayat keberangkatan.');
       }
-    } catch (_) {}
+    } catch (e) {
+      _loadFailed = true;
+      _loadError = 'Tidak dapat memuat data grup.';
+    }
 
-    _groupInfo ??= MuthawwifGroupInfo.defaultPreset(
-      muthawwifName: widget.api.user?.name,
-      muthawwifPhone: widget.api.user?.phone,
-    );
-
+    // Tidak ada fallback preset: bila backend tidak mengirim grup, layar
+    // menampilkan empty state jujur (F-01), bukan rombongan fiktif.
     if (mounted) setState(() => _isLoading = false);
   }
 
@@ -227,45 +249,124 @@ class _MuthawwifHomePageState extends State<MuthawwifHomePage> {
                   ),
                   const SizedBox(height: 20),
 
-                  // Menu Card 1: Detail Rombongan
-                  _buildServiceCard(
-                    icon: Icons.groups_rounded,
-                    title: 'Detail Rombongan',
-                    subtitle: 'Lihat informasi dan anggota\nrombongan Anda',
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        SmoothPageRoute(
-                          page: MuthawwifGroupDetailPage(
-                            api: widget.api,
-                            group: _groupInfo ?? MuthawwifGroupInfo.defaultPreset(),
+                  // Tanpa grup: tampilkan empty state jujur, bukan data preset.
+                  if (_groupInfo == null)
+                    _loadFailed ? _buildErrorGroupCard() : _buildEmptyGroupCard()
+                  else ...[
+                    // Menu Card 1: Detail Rombongan
+                    _buildServiceCard(
+                      icon: Icons.groups_rounded,
+                      title: 'Detail Rombongan',
+                      subtitle: 'Lihat informasi dan anggota\nrombongan Anda',
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          SmoothPageRoute(
+                            page: MuthawwifGroupDetailPage(
+                              api: widget.api,
+                              group: _groupInfo!,
+                            ),
                           ),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 12),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 12),
 
-                  // Menu Card 2: Jadwal Kegiatan
-                  _buildServiceCard(
-                    icon: Icons.calendar_today_rounded,
-                    title: 'Jadwal Kegiatan',
-                    subtitle: 'Lihat dan kelola jadwal kegiatan\nperjalanan (checklist)',
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        SmoothPageRoute(
-                          page: MuthawwifItineraryPage(
-                            api: widget.api,
-                            group: _groupInfo ?? MuthawwifGroupInfo.defaultPreset(),
+                    // Menu Card 2: Jadwal Kegiatan
+                    _buildServiceCard(
+                      icon: Icons.calendar_today_rounded,
+                      title: 'Jadwal Kegiatan',
+                      subtitle: 'Lihat dan kelola jadwal kegiatan\nperjalanan (checklist)',
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          SmoothPageRoute(
+                            page: MuthawwifItineraryPage(
+                              api: widget.api,
+                              group: _groupInfo!,
+                            ),
                           ),
-                        ),
-                      );
-                    },
-                  ),
+                        );
+                      },
+                    ),
+                  ],
                 ],
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Kegagalan baca: jangan tampil seolah tidak ada penugasan.
+  Widget _buildErrorGroupCard() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFF0D8B8)),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.cloud_off_rounded, color: Color(0xFFB23A2E), size: 32),
+          const SizedBox(height: 10),
+          Text(
+            _loadError ?? 'Tidak dapat memuat data grup.',
+            key: const Key('muthawwif-group-load-error'),
+            textAlign: TextAlign.center,
+            style: GoogleFonts.poppins(fontSize: 13, color: _ink),
+          ),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            onPressed: _loadGroupData,
+            icon: const Icon(Icons.refresh, size: 18),
+            label: const Text('Coba lagi'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Empty state saat backend tidak mengirim grup bimbingan (F-01).
+  Widget _buildEmptyGroupCard() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFF0E4D0)),
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: const BoxDecoration(
+              color: Color(0xFFFBF6EE),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.groups_2_outlined, color: Color(0xFFC89745), size: 28),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Belum ada grup bimbingan yang ditugaskan',
+            key: const Key('muthawwif-empty-group'),
+            textAlign: TextAlign.center,
+            style: GoogleFonts.poppins(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: _ink,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Data rombongan akan tampil setelah admin menugaskan Anda ke grup keberangkatan.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.poppins(fontSize: 12, color: _muted, height: 1.4),
           ),
         ],
       ),

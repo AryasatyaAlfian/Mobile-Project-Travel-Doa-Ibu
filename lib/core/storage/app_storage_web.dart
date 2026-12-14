@@ -2,7 +2,7 @@
 import 'dart:html' as html;
 import 'app_storage.dart';
 
-class WebStorage implements AppStorage {
+class WebStorage extends AppStorage {
   @override
   String? get(String key) => html.window.localStorage[key];
 

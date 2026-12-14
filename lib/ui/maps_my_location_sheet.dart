@@ -14,8 +14,8 @@ class MapsMyLocationSheet extends StatefulWidget {
   const MapsMyLocationSheet({
     super.key,
     this.api,
-    this.address = 'Ibrahim Al Khalil St, Ajyad, Makkah 24231',
-    this.coordinates = '21.4189° N, 39.8246° E',
+    this.address = 'Alamat belum tersedia',
+    this.coordinates = 'Belum diketahui',
     this.accuracyM = 8.0,
   });
 
@@ -23,8 +23,8 @@ class MapsMyLocationSheet extends StatefulWidget {
   static Future<void> show(
     BuildContext context, {
     TravelApi? api,
-    String address = 'Ibrahim Al Khalil St, Ajyad, Makkah 24231',
-    String coordinates = '21.4189° N, 39.8246° E',
+    String address = 'Alamat belum tersedia',
+    String coordinates = 'Belum diketahui',
     double accuracyM = 8.0,
   }) {
     return showModalBottomSheet(
@@ -64,8 +64,9 @@ class _MapsMyLocationSheetState extends State<MapsMyLocationSheet> {
     try {
       final tracker = await widget.api!.getTracker();
       if (!mounted) return;
-      if (tracker['location_status'] != null) {
-        final locStatus = tracker['location_status'] as Map<String, dynamic>;
+      if (tracker.isOk && tracker.data['location_status'] != null) {
+        final locStatus =
+            tracker.data['location_status'] as Map<String, dynamic>;
         if (locStatus['state'] != null) {
           setState(() {
             _isSharingWithGroup = locStatus['state'] == 'available';
@@ -109,6 +110,21 @@ class _MapsMyLocationSheetState extends State<MapsMyLocationSheet> {
   }
 
   void _shareLocation() {
+    final hasCoordinates = widget.coordinates.trim().isNotEmpty &&
+        widget.coordinates != 'Belum diketahui';
+    if (!hasCoordinates) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Koordinat belum tersedia untuk dibagikan.',
+            style: GoogleFonts.poppins(fontSize: 12),
+          ),
+          duration: const Duration(seconds: 2),
+          backgroundColor: const Color(0xFF64748B),
+        ),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -123,6 +139,11 @@ class _MapsMyLocationSheetState extends State<MapsMyLocationSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final hasCoordinates = widget.coordinates.trim().isNotEmpty &&
+        widget.coordinates != 'Belum diketahui';
+    final address = widget.address.trim().isEmpty
+        ? 'Alamat belum tersedia'
+        : widget.address;
     return Container(
       decoration: const BoxDecoration(
         color: _cardBg,
@@ -195,7 +216,7 @@ class _MapsMyLocationSheetState extends State<MapsMyLocationSheet> {
 
             // Alamat Jalan
             Text(
-              widget.address,
+              address,
               style: GoogleFonts.poppins(
                 fontSize: 14,
                 fontWeight: FontWeight.w500,
@@ -215,24 +236,26 @@ class _MapsMyLocationSheetState extends State<MapsMyLocationSheet> {
                     color: _muted,
                   ),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: const BoxDecoration(
-                    color: _green,
-                    shape: BoxShape.circle,
+                if (hasCoordinates) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: const BoxDecoration(
+                      color: _green,
+                      shape: BoxShape.circle,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  'Live',
-                  style: GoogleFonts.poppins(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: _green,
+                  const SizedBox(width: 4),
+                  Text(
+                    'Live',
+                    style: GoogleFonts.poppins(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: _green,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
             const SizedBox(height: 20),

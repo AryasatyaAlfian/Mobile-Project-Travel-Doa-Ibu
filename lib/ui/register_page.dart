@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../core/api_client.dart';
+import '../services/register_error_messages.dart';
 import '../services/travel_api.dart';
 import 'widgets/design_frame.dart';
 import '../services/google_auth_service.dart';
@@ -143,7 +144,9 @@ class _RegisterPageState extends State<RegisterPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _isLoading = false);
-      _showError(e.toString().replaceAll('ApiException: ', ''));
+      // Pesan per penyebab (duplikat / 429 / validasi / jaringan / server),
+      // tanpa identitas pemilik akun.
+      _showError(describeRegisterError(e).message);
     }
   }
 
@@ -397,7 +400,7 @@ class _RegisterPageState extends State<RegisterPage> {
                     left: 39,
                     top: 461,
                     width: 337,
-                    height: 36,
+                    height: 46,
                     child: _buildField(
                       controller: _passwordController,
                       hint: '********',
@@ -418,7 +421,7 @@ class _RegisterPageState extends State<RegisterPage> {
                     left: 39,
                     top: 552,
                     width: 337,
-                    height: 36,
+                    height: 46,
                     child: _buildField(
                       controller: _confirmController,
                       hint: '********',
@@ -599,10 +602,16 @@ class _RegisterPageState extends State<RegisterPage> {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: Icon(
-        obscured ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-        size: 24,
-        color: _dark,
+      child: SizedBox(
+        width: 44,
+        height: 44,
+        child: Center(
+          child: Icon(
+            obscured ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+            size: 24,
+            color: _dark,
+          ),
+        ),
       ),
     );
   }
@@ -661,10 +670,10 @@ class _RegisterPageState extends State<RegisterPage> {
           // weui:eyes-off-outlined — 24x24 di left 302, top 6
           if (trailing != null)
             Positioned(
-              left: 302,
-              top: 5,
-              width: 24,
-              height: 24,
+              left: 280,
+              top: -1,
+              width: 46,
+              height: 46,
               child: trailing,
             ),
         ],

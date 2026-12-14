@@ -10,7 +10,9 @@ import 'profile_digital_payment_page.dart';
 import 'profile_logout_page.dart';
 import 'profile_security_page.dart';
 import 'profile_settings_page.dart';
+import 'jemaah_services_pages.dart';
 import 'widgets/skeleton_view.dart';
+import 'widgets/floating_nav_metrics.dart';
 
 /// Halaman Profil Utama Pengguna (Profile)
 /// Layout 1:1 Presisi Sesuai Figma Prototype Profile:
@@ -139,14 +141,22 @@ class _ProfilePageState extends State<ProfilePage> {
     final isRoleMuthawwif = widget.isMuthawwif || (TravelApi.currentUser?.isMuthawwif ?? false);
     final isStaff = isRoleAdmin || isRoleMuthawwif;
     final user = TravelApi.currentUser ?? widget.api.user;
-    final userName = (user?.name != null && user!.name.isNotEmpty)
-        ? user.name
-        : (isRoleAdmin ? 'Raina' : (isRoleMuthawwif ? 'Ust. Felix Siauw' : 'Jemaah'));
-    final userEmail = (user?.email != null && user!.email.isNotEmpty)
-        ? user.email
-        : (isRoleAdmin ? 'raina@gmail.com' : (isRoleMuthawwif ? 'felix@traveldoaibu.test' : 'jemaah@traveldoaibu.com'));
+    // Tidak ada identitas contoh: nama/email hanya dari sesi aktif.
+    final sessionName = (user?.name ?? '').trim();
+    final sessionEmail = (user?.email ?? '').trim();
+    final userName = sessionName.isNotEmpty
+        ? sessionName
+        : (isRoleAdmin
+            ? 'Admin'
+            : (isRoleMuthawwif ? 'Muthawwif' : 'Jemaah'));
+    final userEmail = sessionEmail;
     final topPadding = MediaQuery.of(context).padding.top;
     final headerHeight = topPadding + 115.0;
+    // Ruang navigation bar mengambang (tinggi 57 + margin 17 + system inset
+    // bawah + gutter 12) direservasi DI LUAR scroll view. Dengan begitu tidak
+    // ada kartu menu yang pernah terender di bawah pill nav, dan item terakhir
+    // bisa berhenti tepat di atas nav saat daftar di-scroll habis.
+    final navClearance = floatingNavClearance(context);
 
     return Scaffold(
       backgroundColor: _bg,
@@ -170,18 +180,24 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
           ),
 
-          // 2. Konten Scrollable
+          // 2. Konten Scrollable — viewport berhenti di atas navigation bar
           SafeArea(
             bottom: false,
-            child: RefreshIndicator(
-              onRefresh: _handleRefresh,
-              color: _ink,
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.only(bottom: 100),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+            child: Padding(
+              key: const Key('profile-nav-safe-area'),
+              padding: EdgeInsets.only(bottom: navClearance),
+              child: RefreshIndicator(
+                onRefresh: _handleRefresh,
+                color: _ink,
+                child: SingleChildScrollView(
+                  key: const Key('profile-scroll-view'),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.only(
+                    bottom: kFloatingNavGutter + kFloatingNavTailPadding,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                     // Top Bar: Judul Halaman "Profile" (Tinggi 44px, Emas Tengah)
                     SizedBox(
                       height: 44,
@@ -196,7 +212,7 @@ class _ProfilePageState extends State<ProfilePage> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 12),
 
                     if (_isLoading)
                       Padding(
@@ -347,7 +363,7 @@ class _ProfilePageState extends State<ProfilePage> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 12),
 
                       // Seksi Akomodasi Rombongan (Khusus Jemaah bila memiliki data grup)
                       if (!isStaff && _departureGroup != null) ...[
@@ -367,7 +383,7 @@ class _ProfilePageState extends State<ProfilePage> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
 
                       // Menu 1: Informasi Akun (Smooth Transition)
                       _buildMenuCard(
@@ -446,11 +462,56 @@ class _ProfilePageState extends State<ProfilePage> {
                         subtitle: 'Keluar dari akun Anda',
                         onTap: _handleLogout,
                       ),
+                      if (!isStaff)
+                        _buildMenuCard(
+                          icon: Icons.badge_outlined,
+                          title: 'Profil Jemaah',
+                          subtitle: 'Identitas, rombongan, dan pembimbing',
+                          onTap: () => Navigator.push(context, SmoothPageRoute(page: JemaahProfileDetailPage(api: widget.api))),
+                        ),
+                      if (!isStaff)
+                        _buildMenuCard(
+                          icon: Icons.folder_shared_outlined,
+                          title: 'Dokumen Saya',
+                          subtitle: 'Paspor, KTP, KK, dan pas foto',
+                          onTap: () => Navigator.push(context, SmoothPageRoute(page: DocumentsPage(api: widget.api))),
+                        ),
+                      if (!isStaff)
+                        _buildMenuCard(
+                          cardKey: const Key('profile-menu-visa'),
+                          icon: Icons.flight_takeoff_rounded,
+                          title: 'Visa & Keberangkatan',
+                          subtitle: 'Status visa dan jadwal keberangkatan',
+                          onTap: () => Navigator.push(context, SmoothPageRoute(page: VisaDeparturePage(api: widget.api))),
+                        ),
+                      if (isStaff)
+                        _buildMenuCard(
+                          icon: Icons.support_agent_rounded,
+                          title: 'Profil Staf/Muthawwif',
+                          subtitle: 'Data profil dan grup bimbingan',
+                          onTap: () => Navigator.push(context, SmoothPageRoute(page: StaffProfilePage(api: widget.api))),
+                        ),
+                      if (isStaff)
+                        _buildMenuCard(
+                          icon: Icons.history_rounded,
+                          title: 'Riwayat Keberangkatan',
+                          subtitle: 'Keberangkatan per bulan dan jemaahnya',
+                          onTap: () => Navigator.push(context, SmoothPageRoute(page: DepartureHistoryPage(api: widget.api))),
+                        ),
+                      if (isStaff)
+                        _buildMenuCard(
+                          icon: Icons.groups_2_outlined,
+                          title: 'Kelola Jemaah per Grup',
+                          subtitle: 'Anggota grup, tracker, dan detail jemaah',
+                          onTap: () => Navigator.push(context, SmoothPageRoute(page: GroupManagementPage(api: widget.api, isAdmin: isRoleAdmin))),
+                        ),
+
                     ],
                   ],
                 ),
               ),
             ),
+          ),
           ),
         ],
       ),
@@ -463,9 +524,11 @@ class _ProfilePageState extends State<ProfilePage> {
     required String subtitle,
     bool isLoading = false,
     required VoidCallback onTap,
+    Key? cardKey,
   }) {
     return Container(
-      margin: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+      key: cardKey,
+      margin: const EdgeInsets.fromLTRB(18, 0, 18, 8),
       child: Material(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
@@ -473,7 +536,7 @@ class _ProfilePageState extends State<ProfilePage> {
           onTap: onTap,
           borderRadius: BorderRadius.circular(18),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(18),
               border: Border.all(color: const Color(0xFFF1E7D5), width: 0.8),

@@ -53,6 +53,14 @@ class GoogleSignInAuthService implements GoogleAuthService {
   static const _platformError = GoogleAuthException(
     'Layanan Google tidak tersedia di perangkat ini. Periksa Google Play Services.',
   );
+
+  /// Google Play Services bisa ada, tetapi package + SHA-1 APK belum terdaftar
+  /// sebagai Android OAuth client. Jangan dilaporkan sebagai "Play Services
+  /// tidak tersedia": itu menyesatkan dan menyembunyikan akar masalahnya.
+  static const _providerConfigurationError = GoogleAuthException(
+    'Login Google belum siap pada build ini (konfigurasi OAuth tidak cocok). '
+    'Periksa Google Play Services, atau laporkan versi aplikasi ini ke pengelola.',
+  );
   static const _unknownError = GoogleAuthException(
     'Gagal melakukan autentikasi Google. Silakan coba lagi.',
   );
@@ -93,6 +101,7 @@ class GoogleSignInAuthService implements GoogleAuthService {
         case GoogleSignInExceptionCode.clientConfigurationError:
           throw _configurationError;
         case GoogleSignInExceptionCode.providerConfigurationError:
+          throw _providerConfigurationError;
         case GoogleSignInExceptionCode.uiUnavailable:
           throw _platformError;
         case GoogleSignInExceptionCode.interrupted:

@@ -73,6 +73,7 @@ class _MuthawwifShellPageState extends State<MuthawwifShellPage> {
       builder: (ctx) => AdminSosAlertDialog(
         alert: alert,
         isMuthawwif: true,
+        api: widget.api,
         onViewLocation: () {
           Navigator.of(ctx).pop();
           setState(() {

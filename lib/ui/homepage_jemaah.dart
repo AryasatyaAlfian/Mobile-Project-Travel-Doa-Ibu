@@ -4,6 +4,8 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../models/models.dart';
 import '../services/travel_api.dart';
+import 'assistant/assistant_panel.dart';
+import 'assistant/mascot_launcher.dart';
 import 'package_detail_page.dart';
 
 /// Home page sesuai Figma "homepage" (lebar 402).
@@ -55,7 +57,7 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
   ];
   List<String?> _categorySlugs = List<String?>.from(_defaultCategorySlugs);
 
-  late Future<Paginated<TravelPackage>> _packagesFuture;
+  late Future<List<TravelPackage>> _packagesFuture;
   int _selectedCategory = 0;
 
   @override
@@ -68,7 +70,7 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
 
   void _loadPackages() {
     final slug = _selectedCategory < _categorySlugs.length ? _categorySlugs[_selectedCategory] : null;
-    _packagesFuture = widget.api.fetchAllPackages(category: slug);
+    _packagesFuture = widget.api.allPackages(category: slug);
   }
 
   void _initCategories() {
@@ -116,6 +118,22 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
     } catch (_) {}
   }
 
+  /// Saring berdasarkan nama kategori dari backend.
+  List<TravelPackage> _filter(List<TravelPackage> all) {
+    if (_selectedCategory == 0) return all;
+
+    final keyword = _categoryLabels[_selectedCategory].toLowerCase();
+    return all.where((p) {
+      final name = p.category?.name.toLowerCase() ?? '';
+      // Backend memakai "Paket Umrah" dan "Umroh Awal Ramadhan": cocokkan
+      // umrah/umroh/haji, jangan hanya satu ejaan.
+      if (keyword == 'umrah') {
+        return name.contains('umrah') || name.contains('umroh') || name.contains('haji');
+      }
+      return name.contains(keyword);
+    }).toList();
+  }
+
   void _openPackage(TravelPackage package) {
     Navigator.push(
       context,
@@ -136,13 +154,25 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
       value: SystemUiOverlayStyle.dark,
       child: Scaffold(
         backgroundColor: _bg,
-        body: FutureBuilder<Paginated<TravelPackage>>(
+        floatingActionButton: Padding(
+          // 57 (navbar) + margin + jarak aman: maskot tidak menutup navbar.
+          padding: const EdgeInsets.only(bottom: 96, right: 4),
+          child: MascotLauncher(
+            onOpen: () => showAssistantPanel(
+              context,
+              api: widget.api,
+              userName: TravelApi.currentUser?.name,
+              onViewPackages: widget.onExplorePackages,
+            ),
+          ),
+        ),
+        body: FutureBuilder<List<TravelPackage>>(
           future: _packagesFuture,
           builder: (context, snapshot) {
             final isLoading =
                 snapshot.connectionState == ConnectionState.waiting;
             final packages =
-                isLoading ? const <TravelPackage>[] : (snapshot.data?.items ?? const <TravelPackage>[]);
+                isLoading ? const <TravelPackage>[] : _filter(snapshot.data ?? const []);
 
             return LayoutBuilder(
               builder: (context, constraints) {
