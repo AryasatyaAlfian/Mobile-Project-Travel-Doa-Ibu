@@ -11,6 +11,7 @@ import 'profile_logout_page.dart';
 import 'profile_security_page.dart';
 import 'profile_settings_page.dart';
 import 'jemaah_services_pages.dart';
+import 'sos/sos_pages.dart';
 import 'widgets/skeleton_view.dart';
 import 'widgets/floating_nav_metrics.dart';
 
@@ -462,6 +463,18 @@ class _ProfilePageState extends State<ProfilePage> {
                         subtitle: 'Keluar dari akun Anda',
                         onTap: _handleLogout,
                       ),
+                      // Menu 6: Status SOS (Khusus Jemaah) — MFE-024
+                      if (!isStaff)
+                        _buildMenuCard(
+                          cardKey: const Key('profile-menu-sos-status'),
+                          icon: Icons.health_and_safety_outlined,
+                          title: 'Status SOS Saya',
+                          subtitle: 'Status laporan darurat yang Anda kirim',
+                          onTap: () => Navigator.push(
+                            context,
+                            SmoothPageRoute(page: SosStatusPage(api: widget.api)),
+                          ),
+                        ),
                       if (!isStaff)
                         _buildMenuCard(
                           icon: Icons.badge_outlined,

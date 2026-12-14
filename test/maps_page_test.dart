@@ -115,41 +115,48 @@ void main() {
       expect(find.textContaining('Check In berhasil dicatat'), findsOneWidget);
     });
 
-    testWidgets('SOS flow: Triggering activates countdown timer and can be cancelled', (tester) async {
+    testWidgets('SOS flow: konfirmasi dulu, timer berjalan, dan batalkan jujur bila sudah terkirim',
+        (tester) async {
       setupScreen(tester);
 
       await tester.pumpWidget(createWidgetUnderTest(MapsPage(api: fakeApi)));
       await tester.pump(const Duration(milliseconds: 300));
 
-      // Tap SOS
+      // Tap SOS: laporan belum dikirim sebelum pengguna mengonfirmasi.
       final sosBtn = find.text('SOS');
       expect(sosBtn, findsOneWidget);
       await tester.tap(sosBtn);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Kirim Panggilan Darurat?'), findsOneWidget);
+      expect(find.text('SOS TERKIRIM'), findsNothing);
 
-      // Banner SOS muncul
+      await tester.tap(find.text('Kirim SOS'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Banner SOS muncul setelah server 2xx.
       expect(find.text('SOS TERKIRIM'), findsOneWidget);
       expect(find.textContaining('SOS', findRichText: true), findsWidgets);
+      expect(find.text('✓ Terkirim'), findsOneWidget);
 
       // Majukan waktu 3 detik
       await tester.pump(const Duration(seconds: 3));
       expect(find.text('00:03'), findsOneWidget);
 
-      // Batalkan SOS
+      // Batalkan: laporan yang sudah terkirim TIDAK diklaim dibatalkan.
       final cancelBtn = find.text('Batalkan');
       expect(cancelBtn, findsOneWidget);
       await tester.tap(cancelBtn);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      // Mode SOS dinonaktifkan
-      expect(find.text('SOS TERKIRIM'), findsNothing);
-      expect(find.text('SOS'), findsOneWidget);
-      expect(find.textContaining('Panggilan Darurat Dibatalkan'), findsOneWidget);
+      expect(find.text('SOS TERKIRIM'), findsOneWidget);
+      expect(find.textContaining('tidak dapat dibatalkan'), findsOneWidget);
+      expect(find.textContaining('Panggilan Darurat Dibatalkan'), findsNothing);
     });
 
-    testWidgets('SOS gagal terkirim: banner jujur BELUM TERKIRIM dan bisa dicoba lagi',
+    testWidgets('SOS gagal terkirim: banner jujur BELUM TERKIRIM dan tombol COBA LAGI aktif',
         (tester) async {
       setupScreen(tester);
       final offlineApi = TravelApi(
@@ -177,12 +184,18 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.text('SOS'));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Kirim SOS'));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
 
       expect(find.text('BELUM TERKIRIM'), findsOneWidget);
       expect(find.text('SOS tersimpan di perangkat'), findsOneWidget);
       expect(find.textContaining('Ketuk SOS lagi'), findsWidgets);
       expect(find.text('SOS TERKIRIM'), findsNothing);
+      expect(find.text('✓ Terkirim'), findsNothing);
+      expect(find.text('COBA LAGI'), findsOneWidget);
+      expect(find.text('SOS aktif'), findsNothing);
     });
 
     testWidgets('Tapping Right Island Button opens MapsMyLocationSheet with toggle', (tester) async {
@@ -366,12 +379,17 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Kirim ulang SOS'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
 
       expect(keys, ['sos-pending-restart-2']);
       expect(bodies.single, contains('SOS lama'));
       expect(find.textContaining('sudah pernah diterima server'), findsOneWidget);
+      expect(find.text('SOS TERKIRIM'), findsOneWidget);
       expect(store.load(3), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
     });
   });
 }
