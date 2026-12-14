@@ -607,7 +607,7 @@ void main() {
       expect(find.text('Pembayaran Pesanan'), findsOneWidget);
       expect(fake.postCalls, 1);
 
-      await tester.tap(find.text('Tutup'));
+      await tester.tap(find.byTooltip('Tutup'));
       await tester.pumpAndSettle();
       expect(find.text('Bayar Sekarang'), findsOneWidget);
       expect(fake.postCalls, 1);
