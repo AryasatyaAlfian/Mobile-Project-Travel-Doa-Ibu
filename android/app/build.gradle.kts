@@ -7,20 +7,20 @@ plugins {
 
 android {
     namespace = "com.example.mobile_project_doa_ibu"
-    compileSdk = 37
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
-
-    compileOptions {
-        isCoreLibraryDesugaringEnabled = true
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-        // Wajib untuk flutter_local_notifications.
-        isCoreLibraryDesugaringEnabled = true
-    }
 
     kotlinOptions {
         jvmTarget = JavaVersion.VERSION_17.toString()
     }
+
+    compileOptions {
+        // Wajib untuk flutter_local_notifications (desugaring java.time).
+        isCoreLibraryDesugaringEnabled = true
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
 
     signingConfigs {
         create("demo") {
@@ -39,12 +39,20 @@ android {
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
-        targetSdk = flutter.targetSdkVersion
+        targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
     buildTypes {
+        debug {
+            // APK debug/QA WAJIB ditandatangani keystore yang sudah terdaftar
+            // sebagai Android OAuth client (`demo`, SHA-1 00:5F:F2:…:B4), bukan
+            // ~/.android/debug.keystore mesin build. Debug keystore mesin ini
+            // (8F:24:…:B4) tidak terdaftar → Google menolak dengan
+            // ApiException: 10 / DEVELOPER_ERROR.
+            signingConfig = signingConfigs.getByName("demo")
+        }
         release {
             signingConfig = signingConfigs.getByName("demo")
         }
@@ -52,14 +60,10 @@ android {
 }
 
 dependencies {
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // Diperlukan flutter_local_notifications 23 (API notifikasi baru).
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
 
 flutter {
     source = "../.."
-}
-
-dependencies {
-    // Diperlukan flutter_local_notifications 23 (API notifikasi baru).
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }

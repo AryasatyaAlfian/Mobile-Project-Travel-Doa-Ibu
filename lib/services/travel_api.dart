@@ -6,6 +6,100 @@ import '../core/api_client.dart';
 import '../core/storage/app_storage.dart';
 import '../models/models.dart';
 
+/// Status hasil `GET /me/tracker`.
+///
+/// Sebelumnya semua kegagalan dilebur menjadi peta kosong `{}`, sehingga UI
+/// tidak bisa membedakan 403, gangguan jaringan, 5xx, dan "belum ada
+/// penugasan". Hasil sekarang selalu terklasifikasi.
+/// Status pengambilan data tracker grup (bukan status akun).
+enum TrackerFetchStatus { ok, unauthorized, network, server }
+
+/// Hasil pengambilan tracker grup: sukses, atau gagal dengan sebabnya.
+class TrackerFetchResult {
+  const TrackerFetchResult(
+    this.status, {
+    this.data = const {},
+    this.message = '',
+    this.statusCode,
+  });
+
+  final TrackerFetchStatus status;
+  final Map<String, dynamic> data;
+  final String message;
+  final int? statusCode;
+
+  bool get isOk => status == TrackerFetchStatus.ok;
+
+  /// Pesan siap tampil; tidak pernah mengklaim data kosong.
+  String get failureLabel {
+    switch (status) {
+      case TrackerFetchStatus.ok:
+        return '';
+      case TrackerFetchStatus.unauthorized:
+        return 'Tidak berhak melihat data grup ini.';
+      case TrackerFetchStatus.network:
+        return 'Tidak dapat terhubung ke server.';
+      case TrackerFetchStatus.server:
+        return 'Server gagal memuat data grup.';
+    }
+  }
+}
+
+enum TrackerStatus { ok, empty, unauthorized, network, server }
+
+/// Hasil terklasifikasi dari [TravelApi.getTracker].
+class TrackerResult {
+  TrackerResult._(
+    this.status, {
+    this.data = const {},
+    this.message = '',
+    this.statusCode,
+  });
+
+  /// 200 dan berisi grup atau anggota rombongan.
+  factory TrackerResult.ok(Map<String, dynamic> data) =>
+      TrackerResult._(TrackerStatus.ok, data: data);
+
+  /// 200 tetapi akun tidak punya grup maupun anggota rombongan.
+  factory TrackerResult.empty([Map<String, dynamic> data = const {}]) =>
+      TrackerResult._(TrackerStatus.empty, data: data);
+
+  /// 401/403 — pengguna tidak berhak mengakses data pelacakan.
+  factory TrackerResult.unauthorized([String message = '', int? statusCode]) =>
+      TrackerResult._(
+        TrackerStatus.unauthorized,
+        message: message,
+        statusCode: statusCode,
+      );
+
+  /// Timeout/soket — server tidak terjangkau.
+  factory TrackerResult.network([String message = '']) =>
+      TrackerResult._(TrackerStatus.network, message: message);
+
+  /// 5xx atau respons rusak — kegagalan di sisi server.
+  factory TrackerResult.server([String message = '', int? statusCode]) =>
+      TrackerResult._(TrackerStatus.server, message: message, statusCode: statusCode);
+
+  final TrackerStatus status;
+
+  /// Payload `data` apa adanya. Kosong untuk unauthorized/network/server.
+  final Map<String, dynamic> data;
+
+  /// Pesan asli dari server/klien (opsional, untuk diagnostik).
+  final String message;
+
+  /// Kode HTTP bila ada.
+  final int? statusCode;
+
+  /// True hanya untuk data valid dan siap ditampilkan.
+  bool get isOk => status == TrackerStatus.ok;
+
+  /// True untuk keadaan yang masuk akal dicoba ulang (gangguan sementara).
+  bool get canRetry =>
+      status == TrackerStatus.network || status == TrackerStatus.server;
+}
+
+
 /// Semua endpoint REST API `/api/v1` yang dipakai aplikasi mobile.
 class TravelApi {
   TravelApi([ApiClient? client]) : client = client ?? ApiClient();
@@ -70,6 +164,36 @@ class TravelApi {
       'per_page': ?perPage,
     });
     return Paginated.fromJson(json, TravelPackage.fromJson);
+  }
+
+  /// Seluruh paket, bukan hanya halaman pertama.
+  ///
+  /// Backend memaginasi `/packages` (default 12, maks. 50 per halaman) dan
+  /// dokumentasi API mewajibkan klien membaca sampai `meta.last_page`; tanpa
+  /// ini paket ke-13 dan seterusnya tidak pernah tampil di katalog.
+  Future<List<TravelPackage>> allPackages({
+    String? category,
+    String? search,
+    bool? featured,
+    int perPage = 50,
+    int maxPages = 40,
+  }) async {
+    final items = <TravelPackage>[];
+    var page = 1;
+    var lastPage = 1;
+    do {
+      final chunk = await packages(
+        category: category,
+        search: search,
+        featured: featured,
+        page: page,
+        perPage: perPage,
+      );
+      items.addAll(chunk.items);
+      lastPage = chunk.lastPage;
+      page++;
+    } while (page <= lastPage && page <= maxPages);
+    return items;
   }
 
   /// Memuat seluruh halaman paket mengikuti meta.last_page
@@ -164,6 +288,7 @@ class TravelApi {
     client.token = json['token'] as String;
     final user = AppUser.fromJson(json['user'] as Map<String, dynamic>);
     currentUser = user;
+    await AppStorage.instance.flush();
     return user;
   }
 
@@ -189,6 +314,7 @@ class TravelApi {
     }
     client.token = token;
     currentUser = user;
+    await AppStorage.instance.flush();
     return user;
   }
 
@@ -210,6 +336,7 @@ class TravelApi {
     client.token = json['token'] as String;
     final user = AppUser.fromJson(json['user'] as Map<String, dynamic>);
     currentUser = user;
+    await AppStorage.instance.flush();
     return user;
   }
 
@@ -355,8 +482,8 @@ class TravelApi {
         'recorded_at': (recordedAt ?? DateTime.now()).toUtc().toIso8601String(),
       });
       return (json['data'] ?? json) as Map<String, dynamic>;
-    } catch (_) {
-      return {};
+    } on ApiException {
+      rethrow;
     }
   }
 
@@ -376,32 +503,101 @@ class TravelApi {
     }
   }
 
-  /// Backend: POST /api/v1/me/sos
+  /// Backend: POST /api/v1/sos (wajib header Idempotency-Key).
+  ///
+  /// Satu laporan = satu key. Retry request yang sama WAJIB memakai key yang
+  /// sama; key baru hanya untuk laporan baru. Error tidak ditelan: [ApiException]
+  /// diteruskan agar UI bisa membedakan terkirim vs gagal.
   Future<Map<String, dynamic>> sendSos({
     double? latitude,
     double? longitude,
+    double? accuracyM,
+    DateTime? recordedAt,
     String? message,
+    String? unavailableReason,
+    required String idempotencyKey,
   }) async {
-    try {
-      final json = await client.post('/me/sos', {
-        'latitude': ?latitude,
-        'longitude': ?longitude,
-        if (message != null && message.isNotEmpty) 'message': message,
-      });
-      return (json['data'] ?? json) as Map<String, dynamic>;
-    } catch (_) {
-      return {};
-    }
+    final hasFix = latitude != null &&
+        longitude != null &&
+        !(latitude == 0 && longitude == 0);
+    final payload = <String, dynamic>{
+      if (message != null && message.isNotEmpty) 'message': message,
+      if (hasFix)
+        'location': <String, dynamic>{
+          'latitude': latitude,
+          'longitude': longitude,
+          'accuracy_m': ?accuracyM,
+          'recorded_at': (recordedAt ?? DateTime.now()).toUtc().toIso8601String(),
+        }
+      else
+        'location_unavailable_reason': unavailableReason ?? 'unavailable',
+    };
+    return sendSosPayload(idempotencyKey: idempotencyKey, payload: payload);
+  }
+
+  /// Kirim payload SOS apa adanya (dipakai retry intent yang dipersistenkan).
+  Future<Map<String, dynamic>> sendSosPayload({
+    required String idempotencyKey,
+    required Map<String, dynamic> payload,
+  }) async {
+    final json = await client.postWithHeaders(
+      '/sos',
+      payload,
+      {'Idempotency-Key': idempotencyKey},
+    );
+    final data = (json['data'] ?? json) as Map<String, dynamic>;
+    final replayed = json['replayed'];
+    // Server menandai replay idempotensi di level atas. Teruskan agar UI bisa
+    // membedakan "baru diterima" vs "sudah pernah diterima" tanpa menebak.
+    if (replayed is bool) return {...data, 'replayed': replayed};
+    return data;
   }
 
   /// Backend: GET /api/v1/me/tracker
-  Future<Map<String, dynamic>> getTracker() async {
+  ///
+  /// Hasil selalu terklasifikasi sebagai [TrackerStatus.ok], [TrackerStatus.empty],
+  /// [TrackerStatus.unauthorized], [TrackerStatus.network], atau
+  /// [TrackerStatus.server]. Exception tidak lagi ditelan menjadi `{}`.
+  Future<TrackerResult> getTracker() async {
+    final Map<String, dynamic> json;
     try {
-      final json = await client.get('/me/tracker');
-      return (json['data'] ?? json) as Map<String, dynamic>;
-    } catch (_) {
-      return {};
+      json = await client.get('/me/tracker');
+    } on ApiException catch (e) {
+      final code = e.statusCode;
+      if (code == 401 || code == 403) {
+        return TrackerResult.unauthorized(e.message, code);
+      }
+      if (code == null) {
+        // ApiClient memberi statusCode null untuk timeout dan kegagalan soket.
+        return TrackerResult.network(e.message);
+      }
+      // 5xx dan 4xx lain (selain otorisasi) = kegagalan memuat data.
+      return TrackerResult.server(e.message, code);
+    } on FormatException {
+      return TrackerResult.server('Respons server tidak valid.');
+    } catch (e) {
+      return TrackerResult.network('$e');
     }
+
+    final raw = json['data'];
+    final Map<String, dynamic> data;
+    if (raw is Map<String, dynamic>) {
+      data = raw;
+    } else if (raw is Map) {
+      data = raw.cast<String, dynamic>();
+    } else {
+      data = json;
+    }
+    final rawGroup = data['group'];
+    final groupId = rawGroup is Map ? rawGroup['id'] : null;
+    final hasGroup = groupId != null;
+    final members = data['members'];
+    final hasMembers = members is List && members.isNotEmpty;
+    // Kontrak nyata: akun tanpa grup mengirim `group: {id: null, name: null}`
+    // dan `members: []`. Bentuk objek group saja tidak cukup — id harus ada.
+    // Empty bila group.id null ATAU daftar anggota kosong.
+    if (!hasGroup || !hasMembers) return TrackerResult.empty(data);
+    return TrackerResult.ok(data);
   }
 
   /// Backend: GET /api/v1/me/muthawwif/contact
@@ -437,11 +633,21 @@ class TravelApi {
         'password_confirmation': passwordConfirmation,
       });
       return json['message'] as String? ?? 'Password berhasil diubah.';
-    } on ApiException catch (e) {
-      if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
-        rethrow;
-      }
-      return 'Password berhasil diubah.';
+    } on ApiException {
+      // Jangan pernah melaporkan sukses saat server gagal (5xx) atau koneksi
+      // putus: pengguna akan mengira sandi sudah berganti dan terkunci di
+      // percobaan login berikutnya. Semua kegagalan diteruskan ke UI.
+      rethrow;
+    }
+  }
+
+  /// Backend: GET /api/v1/me/bookings — tiket milik akun aktif (tanpa seed).
+  Future<List<Map<String, dynamic>>> myBookings() async {
+    try {
+      final json = await client.get('/me/bookings');
+      return (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    } catch (_) {
+      return [];
     }
   }
 
@@ -527,19 +733,51 @@ class TravelApi {
     }
   }
 
-  /// Backend: GET /api/v1/sos
-  Future<List<Map<String, dynamic>>> getSosReports({String? status}) async {
-    final path = status != null ? '/sos?status=$status' : '/sos';
-    try {
-      final json = await client.get(path);
-      final list = (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? [];
-      return list;
-    } catch (_) {
-      return [];
-    }
+  /// Backend: GET /api/v1/sos — melempar [ApiException] bila gagal.
+  ///
+  /// Versi lama menelan error menjadi `[]`, sehingga UI menampilkan
+  /// "tidak ada SOS" padahal request gagal. Jangan kembalikan perilaku itu.
+  Future<List<Map<String, dynamic>>> getSosReports({
+    String? status,
+    int? page,
+    int perPage = 20,
+  }) async {
+    final json = await client.get('/sos', query: {
+      if (status != null && status.isNotEmpty) 'status': status,
+      'page': ?page,
+      'per_page': perPage,
+    });
+    return (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
   }
 
   /// Backend: GET /api/v1/departure-groups/{id}/tracker
+  /// Hasil terklasifikasi `GET /departure-groups/{id}/tracker`.
+  ///
+  /// Versi lama menelan semua kegagalan menjadi `{}`, sehingga UI menghitung
+  /// statistik nol dan menampilkan seolah grup kosong padahal request gagal.
+  Future<TrackerFetchResult> getDepartureGroupTrackerStrict(
+    int departureGroupId,
+  ) async {
+    try {
+      final json = await client
+          .get('/departure-groups/$departureGroupId/tracker');
+      final data = (json['data'] as Map<String, dynamic>?) ?? json;
+      return TrackerFetchResult(TrackerFetchStatus.ok, data: data);
+    } on ApiException catch (e) {
+      final code = e.statusCode;
+      if (code == null) {
+        return TrackerFetchResult(TrackerFetchStatus.network,
+            message: e.message);
+      }
+      final status = code == 401 || code == 403
+          ? TrackerFetchStatus.unauthorized
+          : TrackerFetchStatus.server;
+      return TrackerFetchResult(status, message: e.message, statusCode: code);
+    } catch (e) {
+      return TrackerFetchResult(TrackerFetchStatus.network, message: '$e');
+    }
+  }
+
   Future<Map<String, dynamic>> getDepartureGroupTracker(int departureGroupId) async {
     try {
       final json = await client.get('/departure-groups/$departureGroupId/tracker');
@@ -550,23 +788,30 @@ class TravelApi {
   }
 
   /// Backend: PATCH /api/v1/sos/{id}/handling
+  /// Melempar [ApiException] bila gagal: kegagalan simpan TIDAK boleh tampil
+  /// sebagai "selesai" (AC MFE-028). Konflik status datang sebagai 409.
   Future<Map<String, dynamic>> handleSosReport(
     int sosReportId, {
     required String action,
     required String expectedStatus,
     String? note,
   }) async {
-    try {
-      final json = await client.patch('/sos/$sosReportId/handling', {
-        'action': action,
-        'expected_status': expectedStatus,
-        if (note != null && note.isNotEmpty) 'note': note,
-      });
-      return (json['data'] as Map<String, dynamic>?) ?? {};
-    } catch (_) {
-      return {};
-    }
+    assert(action == 'acknowledge' || action == 'resolve');
+    final json = await client.patch('/sos/$sosReportId/handling', {
+      'action': action,
+      'expected_status': expectedStatus,
+      if (note != null && note.isNotEmpty) 'note': note,
+    });
+    return (json['data'] as Map<String, dynamic>?) ?? {};
   }
+
+  /// Versi ketat dari [getSosReports]: kegagalan jaringan/izin tidak lagi
+  /// berubah menjadi daftar kosong yang menipu (false empty state).
+  Future<List<Map<String, dynamic>>> getSosReportsStrict({
+    String? status,
+    int? page,
+    int perPage = 20,
+  }) => getSosReports(status: status, page: page, perPage: perPage);
 
   /// Backend: GET /api/v1/muthawwif
   Future<List<Map<String, dynamic>>> getMuthawwifList() async {
@@ -589,6 +834,58 @@ class TravelApi {
     } catch (_) {
       return [];
     }
+  }
+
+  /// Versi strict dari [getDepartures]: error dilempar, bukan ditelan jadi [],
+  /// dan seluruh halaman diambil bila backend mengirim `meta.last_page`.
+  /// Dipakai layar tracker muthawwif agar bisa membedakan "tidak ada grup"
+  /// dari "request gagal" (yang harus memunculkan tombol coba lagi).
+  Future<List<Map<String, dynamic>>> getDeparturesStrict({String? month}) async {
+    final rows = <Map<String, dynamic>>[];
+    var page = 1;
+    while (true) {
+      final query = <String, dynamic>{'page': page};
+      if (month != null) query['month'] = month;
+      final json = await client.get('/departures', query: query);
+      final list = (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+      rows.addAll(list);
+      final meta = (json['meta'] as Map?)?.cast<String, dynamic>();
+      final lastPage = (meta?['last_page'] as num?)?.toInt();
+      if (list.isEmpty || lastPage == null || page >= lastPage) break;
+      page++;
+      if (page > 50) break;
+    }
+    return rows;
+  }
+
+  /// Seperti [getMuthawwifJemaah], tetapi mengambil seluruh halaman dan
+  /// melempar error alih-alih menelan kegagalan menjadi daftar kosong.
+  ///
+  /// Penting untuk penemuan grup: grup yang ditugaskan bisa muncul di halaman
+  /// kedua daftar jemaah, dan kegagalan 401/403/5xx tidak boleh disamakan
+  /// dengan "muthawwif tidak punya jemaah".
+  Future<List<Map<String, dynamic>>> getMuthawwifJemaahStrict({
+    String? query,
+    int? departureGroupId,
+  }) async {
+    final rows = <Map<String, dynamic>>[];
+    var page = 1;
+    while (true) {
+      final params = <String, dynamic>{'page': page};
+      if (query != null && query.isNotEmpty) params['q'] = query;
+      if (departureGroupId != null) {
+        params['departure_group_id'] = departureGroupId;
+      }
+      final json = await client.get('/jemaah', query: params);
+      final list = (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+      rows.addAll(list);
+      final meta = (json['meta'] as Map?)?.cast<String, dynamic>();
+      final lastPage = (meta?['last_page'] as num?)?.toInt();
+      if (list.isEmpty || lastPage == null || page >= lastPage) break;
+      page++;
+      if (page > 50) break;
+    }
+    return rows;
   }
 
   /// Backend: GET /api/v1/jemaah (Role: admin & muthawwif)
@@ -616,4 +913,35 @@ class TravelApi {
       return {};
     }
   }
+
+  /// Backend: GET /api/v1/documents — melempar error agar UI bisa membedakan kosong vs gagal.
+  Future<List<Map<String, dynamic>>> getDocumentsStrict() async {
+    final json = await client.get('/documents');
+    return (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+  }
+
+  /// Backend: GET /api/v1/documents — dokumen milik akun yang login.
+  Future<List<Map<String, dynamic>>> getDocuments() async {
+    try {
+      final json = await client.get('/documents');
+      return (json['data'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Backend: POST /api/v1/documents/upload (multipart).
+  Future<Map<String, dynamic>> uploadDocument(String filePath, {required String filename, required String documentType}) async {
+    final json = await client.postMultipart(
+      '/documents/upload',
+      field: 'document',
+      filePath: filePath,
+      filename: filename,
+      fields: {'document_type': documentType},
+    );
+    return (json['data'] as Map<String, dynamic>?) ?? {};
+  }
+
+  /// Backend: GET /api/v1/documents/{id}/content (Bearer token).
+  Future<List<int>> downloadDocument(int id) => client.getBytes('/documents/$id/content');
 }

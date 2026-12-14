@@ -81,7 +81,10 @@ class AdminSosAlert {
   final String jemaahName;
   final String? phone;
   final String groupName;
-  final String muthawwifName;
+
+  /// Null bila grup tidak punya muthawwif — UI menampilkan
+  /// "Belum ada muthawwif", bukan nama karangan.
+  final String? muthawwifName;
   final String? muthawwifPhone;
   final String locationText;
   final double? latitude;
@@ -149,9 +152,10 @@ class AdminSosAlert {
       dist = GeodesicHelper.calculateDistanceMeters(lat, lon, muthawwifLat, muthawwifLon);
     }
 
-    String locText = 'Sekitar Masjidil Haram';
+    // Jangan mengarang landmark: hanya status lokasi yang benar-benar dikirim.
+    String locText = 'Lokasi tidak tersedia';
     if (location['available'] == true && lat != null && lon != null) {
-      locText = 'Dekat Gate 79, Masjidil Haram';
+      locText = 'Lokasi terkirim';
     } else if (location['unavailable_reason'] != null) {
       locText = 'Lokasi GPS Tidak Tersedia (${location['unavailable_reason']})';
     }
@@ -162,7 +166,9 @@ class AdminSosAlert {
       jemaahName: (reporter['name'] as String?) ?? 'Jemaah',
       phone: reporter['phone'] as String?,
       groupName: groupName,
-      muthawwifName: fallbackMuthawwif ?? 'Ust. Ahmad Fauzi',
+      muthawwifName: (fallbackMuthawwif?.trim().isEmpty ?? true)
+          ? null
+          : fallbackMuthawwif!.trim(),
       muthawwifPhone: fallbackMuthawwifPhone,
       locationText: locText,
       latitude: lat,
@@ -175,6 +181,13 @@ class AdminSosAlert {
 }
 
 /// Anggota rombongan yang dilacak posisinya dalam satu grup keberangkatan.
+/// Status radius anggota terhadap posisi pembanding (muthawwif).
+///
+/// [unknown] wajib dibedakan dari [inRadius]: jarak null berarti pembanding
+/// tidak diketahui, BUKAN "aman". Sebelumnya `distance == null` membuat
+/// `isOutOfRadius == false` sehingga anggota tanpa jarak dihitung aman.
+enum RadiusStatus { inRadius, outOfRadius, unknown }
+
 class AdminTrackingMember {
   final int id;
   final String name;
@@ -206,17 +219,108 @@ class AdminTrackingMember {
     return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
   }
 
-  /// Status radius aman: aman bila jarak <= 2000 meter.
-  bool get isOutOfRadius =>
-      distanceToMuthawwifMeters != null && distanceToMuthawwifMeters! > 2000.0;
+  /// Usia lokasi terakhir, dibedakan dari indikator live.
+  String get locationAgeLabel {
+    final ts = updatedAt;
+    if (ts == null) return 'Waktu lokasi belum tersedia';
+    final d = DateTime.now().difference(ts.toLocal());
+    if (d.inSeconds < 60) return 'Baru diperbarui';
+    if (d.inMinutes < 60) return '${d.inMinutes} menit lalu';
+    if (d.inHours < 24) return '${d.inHours} jam lalu';
+    return '${d.inDays} hari lalu';
+  }
 
-  /// Keterangan status lokasi ("Aman", "Di luar · 2,4 km", "SOS").
-  String get statusBadgeLabel {
-    if (hasActiveSos) return 'SOS';
-    if (isOutOfRadius && distanceToMuthawwifMeters != null) {
-      return 'Di luar · ${GeodesicHelper.formatDistance(distanceToMuthawwifMeters!)}';
+  /// Ambang "Live" yang sama dengan kartu peta jemaah (60 detik).
+  static const Duration liveThreshold = Duration(seconds: 60);
+
+  /// True hanya bila fix lokasi masih segar; koordinat lama tidak boleh
+  /// berlabel "Live" (F-03).
+  bool isLiveAt(DateTime now) {
+    final ts = updatedAt;
+    if (ts == null) return false;
+    return now.difference(ts.toLocal()) < liveThreshold;
+  }
+
+  /// Label status lokasi untuk detail admin: "Live" atau
+  /// "Lokasi terakhir · X lalu".
+  String liveStatusAt(DateTime now) {
+    final ts = updatedAt;
+    if (ts == null) return 'Lokasi terakhir · waktu tidak diketahui';
+    final age = now.difference(ts.toLocal());
+    if (age < liveThreshold) return 'Live';
+    String ageLabel;
+    if (age.inMinutes < 60) {
+      ageLabel = '${age.inMinutes} menit lalu';
+    } else if (age.inHours < 24) {
+      ageLabel = '${age.inHours} jam lalu';
+    } else {
+      ageLabel = '${age.inDays} hari lalu';
     }
-    return 'Aman';
+    return 'Lokasi terakhir · $ageLabel';
+  }
+
+  bool get isLive => isLiveAt(DateTime.now());
+
+  String get liveStatusLabel => liveStatusAt(DateTime.now());
+
+  /// Apakah anggota memiliki koordinat lokasi yang valid.
+  bool get hasLocation => latitude != null && longitude != null;
+
+  /// Radius 2000 m terhadap muthawwif pembanding.
+  static const double radiusMeters = 2000.0;
+
+  String _ageLabelAt(DateTime now) {
+    final ts = updatedAt;
+    if (ts == null) return 'waktu lokasi belum tersedia';
+    final d = now.difference(ts.toLocal());
+    if (d.inSeconds < 60) return 'baru diperbarui';
+    if (d.inMinutes < 60) return '${d.inMinutes} menit lalu';
+    if (d.inHours < 24) return '${d.inHours} jam lalu';
+    return '${d.inDays} hari lalu';
+  }
+
+  /// Status radius: butuh koordinat anggota DAN jarak pembanding.
+  RadiusStatus get radiusStatus {
+    if (!hasLocation) return RadiusStatus.unknown;
+    final d = distanceToMuthawwifMeters;
+    if (d == null) return RadiusStatus.unknown;
+    return d > radiusMeters ? RadiusStatus.outOfRadius : RadiusStatus.inRadius;
+  }
+
+  /// Dipertahankan untuk pemanggil lama; [radiusStatus] yang menentukan.
+  bool get isOutOfRadius => radiusStatus == RadiusStatus.outOfRadius;
+
+  /// Apakah jarak ke pembanding diketahui.
+  bool get hasKnownRadius => radiusStatus != RadiusStatus.unknown;
+
+  /// "Aman" HANYA bila posisi segar, jarak diketahui, di dalam radius, dan
+  /// tidak ada SOS. Posisi lama bukan keadaan saat ini.
+  bool isSafeNowAt(DateTime now) =>
+      !hasActiveSos &&
+      radiusStatus == RadiusStatus.inRadius &&
+      isLiveAt(now);
+
+  bool get isSafeNow => isSafeNowAt(DateTime.now());
+
+  /// Keterangan status lokasi. Posisi lama ditampilkan sebagai lokasi
+  /// terakhir, bukan "Aman" terkini; jarak tak diketahui tidak pernah "Aman".
+  String get statusBadgeLabel => statusBadgeAt(DateTime.now());
+
+  /// Varian dengan waktu acuan eksplisit (dipakai test dan UI konsisten).
+  String statusBadgeAt(DateTime now) {
+    if (hasActiveSos) return 'SOS';
+    if (!hasLocation) return 'Belum tersedia';
+    final distance = distanceToMuthawwifMeters;
+    final live = isLiveAt(now);
+    switch (radiusStatus) {
+      case RadiusStatus.unknown:
+        return 'Radius belum pasti';
+      case RadiusStatus.outOfRadius:
+        final km = GeodesicHelper.formatDistance(distance!);
+        return live ? 'Di luar · $km' : 'Lokasi terakhir · di luar';
+      case RadiusStatus.inRadius:
+        return live ? 'Aman' : 'Lokasi terakhir · ${_ageLabelAt(now)}';
+    }
   }
 
   /// Factory untuk parsing dari item members `/departure-groups/{id}/tracker`.
@@ -248,7 +352,8 @@ class AdminTrackingMember {
       phone: (identity['phone'] as String?) ?? (json['phone'] as String?),
       latitude: lat ?? (json['latitude'] != null ? (json['latitude'] as num).toDouble() : null),
       longitude: lon ?? (json['longitude'] != null ? (json['longitude'] as num).toDouble() : null),
-      locationText: (json['location_text'] as String?) ?? (lat != null ? 'Sekitar Masjidil Haram' : 'Lokasi belum diperbarui'),
+      // Tidak ada klaim "terbaru" dari data: label umur yang menentukan.
+      locationText: (json['location_text'] as String?)?.trim() ?? '',
       updatedAt: updated,
       hasActiveSos: isSos,
       distanceToMuthawwifMeters: dist ?? (json['distance_meters'] as num?)?.toDouble(),
@@ -263,7 +368,9 @@ class AdminDepartureGroupTrack {
   final String packageName; // misal: "Umrah Plus Turki"
   final String city; // "Makkah", "Madinah", "Istanbul"
   final int muthawwifId;
-  final String muthawwifName;
+
+  /// Null bila grup belum punya muthawwif (backend `muthawwif: null`).
+  final String? muthawwifName;
   final String? muthawwifPhone;
   final double? muthawwifLat;
   final double? muthawwifLon;
@@ -271,6 +378,10 @@ class AdminDepartureGroupTrack {
   final int safeCount;
   final int outOfRadiusCount;
   final int sosCount;
+
+  /// Anggota yang radiusnya belum dapat ditentukan (jarak/timestamp tidak ada).
+  /// Anggota ini TIDAK dihitung aman.
+  final int unknownRadiusCount;
   final List<AdminTrackingMember> members;
 
   const AdminDepartureGroupTrack({
@@ -287,20 +398,65 @@ class AdminDepartureGroupTrack {
     required this.safeCount,
     required this.outOfRadiusCount,
     required this.sosCount,
+    this.unknownRadiusCount = 0,
     this.members = const [],
   });
 
-  /// Inisial muthawwif untuk avatar map/sheet.
+  /// Inisial muthawwif untuk avatar map/sheet. "?" bila belum ada muthawwif.
   String get muthawwifInitials {
-    final parts = muthawwifName.replaceAll('Ust.', '').trim().split(RegExp(r'\s+'));
-    if (parts.isEmpty) return 'U';
+    final name = muthawwifName?.replaceAll('Ust.', '').trim() ?? '';
+    if (name.isEmpty) return '?';
+    final parts = name.split(RegExp(r'\s+'));
     if (parts.length == 1) return parts[0].substring(0, math.min(2, parts[0].length)).toUpperCase();
     return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
   }
 
-  /// Koordinat tengah cluster (mengutamakan posisi muthawwif atau titik Ka'bah/Masjidil Haram default).
-  double get centerLatitude => muthawwifLat ?? 21.4225;
-  double get centerLongitude => muthawwifLon ?? 39.8262;
+  bool get hasMuthawwif => (muthawwifName?.trim() ?? '').isNotEmpty;
+
+  String get muthawwifDisplayName {
+    final value = muthawwifName?.trim() ?? '';
+    return value.isEmpty ? 'Belum ada muthawwif' : value;
+  }
+
+  /// Koordinat tengah cluster: posisi muthawwif bila ada, selain itu
+  /// rata-rata posisi anggota yang punya koordinat (F-04).
+  ///
+  /// Grup tanpa muthawwif tetap bisa tampil di overview selama minimal satu
+  /// anggota punya lokasi. Tidak ada fallback ke Ka'bah: grup tanpa koordinat
+  /// sama sekali tetap tidak digambar.
+  double? get clusterLatitude {
+    final muthLat = muthawwifLat;
+    if (muthLat != null && muthawwifLon != null) return muthLat;
+    final points = members
+        .where((m) => m.latitude != null && m.longitude != null)
+        .toList();
+    if (points.isEmpty) return null;
+    var sum = 0.0;
+    for (final m in points) {
+      sum += m.latitude!;
+    }
+    return sum / points.length;
+  }
+
+  double? get clusterLongitude {
+    final muthLon = muthawwifLon;
+    if (muthLon != null && muthawwifLat != null) return muthLon;
+    final points = members
+        .where((m) => m.latitude != null && m.longitude != null)
+        .toList();
+    if (points.isEmpty) return null;
+    var sum = 0.0;
+    for (final m in points) {
+      sum += m.longitude!;
+    }
+    return sum / points.length;
+  }
+
+  /// Koordinat tengah grup untuk peta: muthawwif bila ada, selain itu
+  /// rata-rata posisi anggota (lihat [clusterLatitude]).
+  /// Tidak ada fallback ke titik Ka'bah — pemanggil wajib menangani null.
+  double? get centerLatitude => clusterLatitude;
+  double? get centerLongitude => clusterLongitude;
 
   AdminDepartureGroupTrack copyWithMembers({
     required List<AdminTrackingMember> members,

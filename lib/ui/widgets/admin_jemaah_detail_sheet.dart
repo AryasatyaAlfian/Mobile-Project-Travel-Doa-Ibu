@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../core/group_label.dart';
 import '../../models/admin_tracking_models.dart';
+import 'tracker_freshness.dart';
 
 /// Bottom Sheet untuk detail informasi dan lacak satu Jemaah (Gambar 4).
 class AdminJemaahDetailSheet extends StatelessWidget {
@@ -30,14 +32,17 @@ class AdminJemaahDetailSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final double distMeters = member.distanceToMuthawwifMeters ?? 1200.0;
-    final String straightDistStr = GeodesicHelper.formatDistance(distMeters);
-    final int walkMin = GeodesicHelper.estimateWalkingMinutes(distMeters);
+    final bool hasDistance = member.distanceToMuthawwifMeters != null;
+    final double distMeters = member.distanceToMuthawwifMeters ?? 0;
+    final String straightDistStr = hasDistance ? GeodesicHelper.formatDistance(distMeters) : 'Tidak tersedia';
+    final String walkMinStr = hasDistance ? '${GeodesicHelper.estimateWalkingMinutes(distMeters)} mnt' : 'Tidak tersedia';
     final double routeKm = (distMeters * 1.25) / 1000.0;
-    final String routeDistStr = '${routeKm.toStringAsFixed(1).replaceAll('.', ',')} km';
+    final String routeDistStr = hasDistance
+        ? '${routeKm.toStringAsFixed(1).replaceAll('.', ',')} km'
+        : 'Tidak tersedia';
 
-    // Arah kompas dari koordinat jemaah ke muthawwif
-    String directionStr = 'Timur Laut';
+    // Arah kompas hanya dihitung bila kedua titik benar-benar tersedia.
+    String directionStr = 'Tidak tersedia';
     if (member.latitude != null &&
         member.longitude != null &&
         group.muthawwifLat != null &&
@@ -52,7 +57,8 @@ class AdminJemaahDetailSheet extends StatelessWidget {
     }
 
     final jemaahFirst = member.name.trim().split(' ').first;
-    final muthawwifFirst = group.muthawwifName.replaceAll('Ust.', '').trim().split(' ').first;
+    final muthawwifFirst = group.muthawwifDisplayName.replaceAll('Ust.', '').trim().split(' ').first;
+    final canCallMuthawwif = group.hasMuthawwif && (group.muthawwifPhone?.trim().isNotEmpty ?? false);
 
     return Container(
       decoration: const BoxDecoration(
@@ -66,7 +72,7 @@ class AdminJemaahDetailSheet extends StatelessWidget {
           ),
         ],
       ),
-      padding: EdgeInsets.fromLTRB(20, 12, 20, isMuthawwif ? 85 : 20),
+      padding: EdgeInsets.fromLTRB(20, 12, 20, MediaQuery.of(context).padding.bottom + 110),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -141,7 +147,7 @@ class AdminJemaahDetailSheet extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          'Rombongan ${group.code}',
+                          groupDisplayLabel(group.code),
                           style: GoogleFonts.poppins(
                             fontSize: 12,
                             color: Colors.grey.shade600,
@@ -201,34 +207,42 @@ class AdminJemaahDetailSheet extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 1),
-                    Row(
-                      children: [
-                        Text(
-                          '${group.city} · 1 mnt lalu',
-                          style: GoogleFonts.poppins(
-                            fontSize: 11,
-                            color: Colors.grey.shade600,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Container(
-                          width: 5,
-                          height: 5,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF4CAF50),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          'Live',
-                          style: GoogleFonts.poppins(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: const Color(0xFF4CAF50),
-                          ),
-                        ),
-                      ],
+                    PresenceTicker(
+                      builder: (context, now) {
+                        final live = member.isLiveAt(now);
+                        final statusLabel = member.liveStatusAt(now);
+                        final city = group.city.trim();
+                        final combined = city.isEmpty
+                            ? statusLabel
+                            : '$city · $statusLabel';
+                        return Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                combined,
+                                key: const Key('admin-member-live-status'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.poppins(
+                                  fontSize: 11,
+                                  color: Colors.grey.shade600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              width: 5,
+                              height: 5,
+                              decoration: BoxDecoration(
+                                color: live
+                                    ? const Color(0xFF4CAF50)
+                                    : Colors.grey.shade400,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -247,71 +261,96 @@ class AdminJemaahDetailSheet extends StatelessWidget {
             ),
             child: Column(
               children: [
-                // Diagram Garis Jarak Lurus Jemaah <-> Muthawwif
+                // Diagram Garis Jarak Lurus Jemaah <-> Muthawwif.
+                // Tiap sisi memakai Flexible agar teks panjang ("Tidak
+                // tersedia", nama muthawwif) tidak memicu overflow di layar
+                // 360–430 dp.
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFFFA000),
-                            shape: BoxShape.circle,
+                    Flexible(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFFFA000),
+                              shape: BoxShape.circle,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          'Jemaah\n$jemaahFirst',
-                          style: GoogleFonts.poppins(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.grey.shade700,
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'Jemaah\n$jemaahFirst',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.poppins(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.grey.shade700,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                    Column(
-                      children: [
-                        Text(
-                          straightDistStr,
-                          style: GoogleFonts.poppins(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                            color: _ink,
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Column(
+                        children: [
+                          Text(
+                            straightDistStr,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.poppins(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              color: _ink,
+                            ),
                           ),
-                        ),
-                        Text(
-                          isMuthawwif ? 'Jarak lurus ke Anda' : 'Jarak lurus ke mutawwif',
-                          style: GoogleFonts.poppins(
-                            fontSize: 10,
-                            color: Colors.grey.shade500,
+                          Text(
+                            isMuthawwif ? 'Jarak lurus ke Anda' : 'Jarak lurus ke mutawwif',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.poppins(
+                              fontSize: 10,
+                              color: Colors.grey.shade500,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                    Row(
-                      children: [
-                        Text(
-                          isMuthawwif ? 'Mutawwif\nAnda' : 'Mutawwif\n$muthawwifFirst',
-                          textAlign: TextAlign.end,
-                          style: GoogleFonts.poppins(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.grey.shade700,
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              isMuthawwif ? 'Mutawwif\nAnda' : 'Mutawwif\n$muthawwifFirst',
+                              textAlign: TextAlign.end,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.poppins(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.grey.shade700,
+                              ),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF00897B),
-                            shape: BoxShape.circle,
+                          const SizedBox(width: 6),
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF00897B),
+                              shape: BoxShape.circle,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -324,7 +363,7 @@ class AdminJemaahDetailSheet extends StatelessWidget {
                   children: [
                     Expanded(
                       child: _buildMetricCol(
-                        value: '$walkMin mnt',
+                        value: walkMinStr,
                         label: 'Jalan kaki',
                       ),
                     ),
@@ -366,14 +405,15 @@ class AdminJemaahDetailSheet extends StatelessWidget {
                     ? _buildDarkActionButton(
                         icon: Icons.navigation_rounded,
                         title: 'Petunjuk Arah',
-                        subtitle: '$routeDistStr · $walkMin mnt',
+                        subtitle: '$routeDistStr · $walkMinStr',
                         onTap: onDirections ?? onCallMuthawwif,
                       )
                     : _buildDarkActionButton(
+                        key: const Key('admin-jemaah-call-muthawwif'),
                         icon: Icons.shield_outlined,
                         title: 'Hubungi Mutawwif',
-                        subtitle: group.muthawwifName,
-                        onTap: onCallMuthawwif,
+                        subtitle: group.muthawwifDisplayName,
+                        onTap: canCallMuthawwif ? onCallMuthawwif : null,
                       ),
               ),
             ],
@@ -411,56 +451,62 @@ class AdminJemaahDetailSheet extends StatelessWidget {
   }
 
   Widget _buildDarkActionButton({
+    Key? key,
     required IconData icon,
     required String title,
     required String subtitle,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF191614),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          onTap: onTap,
+    final bool enabled = onTap != null;
+    return Opacity(
+      key: key,
+      opacity: enabled ? 1 : 0.55,
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF191614),
           borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-            child: Row(
-              children: [
-                Icon(icon, color: Colors.white, size: 20),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.poppins(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(16),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              child: Row(
+                children: [
+                  Icon(icon, color: Colors.white, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.poppins(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
                         ),
-                      ),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.poppins(
-                          fontSize: 9.5,
-                          color: Colors.grey.shade400,
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.poppins(
+                            fontSize: 9.5,
+                            color: Colors.grey.shade400,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

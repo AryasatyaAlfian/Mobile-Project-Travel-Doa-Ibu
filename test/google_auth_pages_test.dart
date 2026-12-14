@@ -1,9 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
@@ -54,43 +52,13 @@ Future<void> openAuthPage(WidgetTester tester, Widget page) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  // Auth widget tests do not test font rendering or use the network. Supply
-  // the SDK's local test font through a test-only asset channel instead.
-  setUpAll(() async {
+  // Jangan pasang font kustom: memuat font memicu notifikasi "fontsChange"
+  // yang pada Flutter 3.50 dapat tertinggal sebagai callback setelah tree
+  // dibuang. Test ini tidak menguji metrik font, cukup fallback sistem.
+  setUpAll(() {
     GoogleFonts.config.allowRuntimeFetching = false;
-    final root = Platform.environment['FLUTTER_ROOT']!;
-    final font = ByteData.sublistView(
-      await File(
-        '$root/bin/cache/artifacts/material_fonts/roboto-regular.ttf',
-      ).readAsBytes(),
-    );
-    const codec = StandardMessageCodec();
-    final manifest = <String, Object>{
-      for (final weight in ['Regular', 'Medium', 'SemiBold', 'Bold'])
-        'test-font/Poppins-$weight.ttf': [
-          <String, Object>{'asset': 'test-font/Poppins-$weight.ttf'},
-        ],
-    };
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMessageHandler('flutter/assets', (message) async {
-          final name = utf8.decode(
-            message!.buffer.asUint8List(
-              message.offsetInBytes,
-              message.lengthInBytes,
-            ),
-          );
-          if (name == 'AssetManifest.bin') return codec.encodeMessage(manifest);
-          if (name.startsWith('test-font/')) return font;
-          final asset = File(name);
-          if (await asset.exists()) {
-            return ByteData.sublistView(await asset.readAsBytes());
-          }
-          return null;
-        });
   });
   tearDownAll(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMessageHandler('flutter/assets', null);
     GoogleFonts.config.allowRuntimeFetching = true;
   });
   setUp(() {
@@ -115,6 +83,10 @@ void main() {
         onAuthenticated: () => authenticated++,
       )));
       await tester.pumpAndSettle();
+      // Beri kesempatan pesan platform "fontsChange" terkirim, lalu jalankan
+      // frame agar callback relayout font tidak tertinggal saat tree dibuang.
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
       await tester.tap(find.text('Daftar'));
       await tester.pumpAndSettle();
       final register = tester.widget<RegisterPage>(find.byType(RegisterPage));
@@ -122,6 +94,12 @@ void main() {
       register.onGoogleSignInSuccess!();
       expect(authenticated, 1);
       expect(tester.takeException(), isNull);
+      // Flush transient callbacks (system-font relayout) sebelum tree dibuang,
+      // supaya Flutter 3.50 tidak melaporkan animasi yang masih berjalan.
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await tester.pump();
     },
   );
 

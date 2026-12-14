@@ -45,6 +45,12 @@ class _AdminMuthawwifSheetState extends State<AdminMuthawwifSheet> {
     final sosCount = members.where((m) => m.hasActiveSos).length;
     final outOfRadiusCount = members.where((m) => m.isOutOfRadius).length;
 
+    // F-06: jangan tampilkan aksi kontak bila muthawwif tidak ada atau
+    // nomornya tidak tersedia. Tombol nonaktif lebih jujur daripada snackbar
+    // "Nomor tidak tersedia" setelah ditekan.
+    final hasPhone = (group.muthawwifPhone?.trim().isNotEmpty ?? false);
+    final canCallMuthawwif = group.hasMuthawwif && hasPhone;
+
     return Container(
       decoration: const BoxDecoration(
         color: _sheetBg,
@@ -57,7 +63,7 @@ class _AdminMuthawwifSheetState extends State<AdminMuthawwifSheet> {
           ),
         ],
       ),
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 110),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -106,7 +112,7 @@ class _AdminMuthawwifSheetState extends State<AdminMuthawwifSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      group.muthawwifName,
+                      group.muthawwifDisplayName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.poppins(
@@ -134,18 +140,22 @@ class _AdminMuthawwifSheetState extends State<AdminMuthawwifSheet> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        Container(
-                          width: 6,
-                          height: 6,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF4CAF50),
-                            shape: BoxShape.circle,
+                        if (group.centerLatitude != null && group.centerLongitude != null) ...[
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF4CAF50),
+                              shape: BoxShape.circle,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 4),
+                          const SizedBox(width: 4),
+                        ],
                         Expanded(
                           child: Text(
-                            'Live · Gerbang King Abdul Aziz',
+                            group.centerLatitude != null && group.centerLongitude != null
+                                ? 'Live · koordinat terbaru'
+                                : 'Lokasi belum tersedia',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.poppins(
@@ -160,9 +170,10 @@ class _AdminMuthawwifSheetState extends State<AdminMuthawwifSheet> {
                 ),
               ),
 
-              // Tombol Call Muthawwif
+              // Tombol Call Muthawwif — nonaktif bila belum ada muthawwif/nomor.
               IconButton(
-                onPressed: widget.onCallMuthawwif,
+                key: const Key('admin-muthawwif-call'),
+                onPressed: canCallMuthawwif ? widget.onCallMuthawwif : null,
                 tooltip: 'Hubungi Muthawwif',
                 icon: Container(
                   padding: const EdgeInsets.all(9),
@@ -171,7 +182,11 @@ class _AdminMuthawwifSheetState extends State<AdminMuthawwifSheet> {
                     shape: BoxShape.circle,
                     border: Border.all(color: Colors.grey.shade300),
                   ),
-                  child: const Icon(Icons.phone_outlined, size: 20, color: _ink),
+                  child: Icon(
+                    Icons.phone_outlined,
+                    size: 20,
+                    color: canCallMuthawwif ? _ink : Colors.grey.shade400,
+                  ),
                 ),
               ),
             ],
@@ -219,7 +234,7 @@ class _AdminMuthawwifSheetState extends State<AdminMuthawwifSheet> {
               constraints: const BoxConstraints(maxHeight: 280),
               child: ListView.separated(
                 shrinkWrap: true,
-                padding: EdgeInsets.zero,
+                padding: const EdgeInsets.only(bottom: 80),
                 itemCount: filteredMembers.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 8),
                 itemBuilder: (context, index) {

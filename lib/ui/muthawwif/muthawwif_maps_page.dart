@@ -3,7 +3,11 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../core/coordinates.dart';
+import '../../core/group_label.dart';
 import '../../models/admin_tracking_models.dart';
+import '../../services/muthawwif_group_discovery.dart';
+import '../../services/muthawwif_group_source.dart';
 import '../../services/travel_api.dart';
 import '../widgets/admin_jemaah_detail_sheet.dart';
 import '../widgets/admin_sos_alert_dialog.dart';
@@ -14,10 +18,12 @@ class MuthawwifMapsPage extends StatefulWidget {
     super.key,
     required this.api,
     this.initialAlert,
+    this.initialGroupId,
   });
 
   final TravelApi api;
   final AdminSosAlert? initialAlert;
+  final int? initialGroupId;
 
   @override
   State<MuthawwifMapsPage> createState() => _MuthawwifMapsPageState();
@@ -30,6 +36,12 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
   bool _isTrackingMember = false;
   AdminDepartureGroupTrack? _currentGroup;
   AdminTrackingMember? _selectedMember;
+  bool _groupUnavailable = false;
+
+  /// Pesan kegagalan tracker grup; null bila tidak ada.
+  String? _trackerError;
+  int? _selectedGroupId;
+  List<Map<String, dynamic>> _groups = const [];
 
   static const Color _ink = Color(0xFF1F1F1F);
   static const Color _gold = Color(0xFFECC485);
@@ -50,6 +62,7 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
   @override
   void initState() {
     super.initState();
+    _selectedGroupId = widget.initialGroupId;
     _loadMuthawwifTrackingData();
 
     if (widget.initialAlert != null) {
@@ -60,29 +73,92 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
   }
 
   Future<void> _loadMuthawwifTrackingData() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _currentGroup = null;
+      _selectedMember = null;
+      _groupUnavailable = false;
+      _trackerError = null;
+    });
 
     try {
-      final rawGroups = await widget.api.getDepartures();
-      final rawSos = await widget.api.getSosReports(status: 'received');
-      final sosList = rawSos.map((s) => AdminSosAlert.fromJson(s)).toList();
-
+      // Penemuan grup: riwayat bulan berjalan (kontrak MBE-011), lalu bulan
+      // keberangkatan aktual dari daftar jemaah bimbingan, lalu fallback id
+      // yang diberikan backend. Urutan dan alasannya ada di GroupDiscovery.
+      final discovery =
+          await GroupDiscovery(TravelApiGroupSource(widget.api)).discover();
+      final rawGroups = discovery.groups;
+      // Kosong karena gagal dibaca BUKAN "belum ada grup".
+      _groupUnavailable = discovery.historyFailed || discovery.jemaahFailed;
+      _groups = rawGroups;
+      Map<String, dynamic>? selected;
       if (rawGroups.isNotEmpty) {
-        final g = rawGroups.first;
+        if (_selectedGroupId == null) {
+          selected = rawGroups.first;
+        } else {
+          final matches = rawGroups.where(
+            (item) => (item['id'] as num?)?.toInt() == _selectedGroupId,
+          ).toList();
+          if (matches.isEmpty) {
+            if (mounted) {
+              setState(() {
+                _currentGroup = null;
+                _selectedMember = null;
+                _groupUnavailable = true;
+                _isLoading = false;
+              });
+            }
+            return;
+          }
+          selected = matches.first;
+        }
+      }
+
+      if (selected != null) {
+        final g = selected;
         final id = (g['id'] as num?)?.toInt() ?? 1;
-        final name = (g['group_name'] as String?) ?? (g['name'] as String?) ?? 'AGR-12';
         final pkg = g['package'] as Map<String, dynamic>?;
-        final pkgName = (pkg?['name'] as String?) ?? 'Umrah Plus Turki';
         final muth = g['muthawwif'] as Map<String, dynamic>?;
-        final muthName = (muth?['name'] as String?) ?? 'Ust. Felix Siauw';
+        // Metadata hanya dari backend. Tidak ada nama paket/muthawwif/kota
+        // karangan: yang tidak diketahui tampil netral.
+        final pkgName = (pkg?['name'] as String?)?.trim().isNotEmpty == true
+            ? (pkg!['name'] as String).trim()
+            : ((g['name'] as String?)?.trim().isNotEmpty == true
+                ? (g['name'] as String).trim()
+                : 'Paket belum tersedia');
+        final muthName = (muth?['name'] as String?)?.trim().isNotEmpty == true
+            ? (muth!['name'] as String).trim()
+            : null;
         final muthPhone = muth?['phone'] as String?;
+        final city = ((g['city'] as String?) ?? '').trim();
 
-        // Ambil data tracker real-time anggota rombongan
-        final trackerData = await widget.api.getDepartureGroupTracker(id);
-        final rawMembers = (trackerData['members'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+        final rawSos = await widget.api.getSosReports(status: 'received');
+        final sosList = rawSos.map((s) => AdminSosAlert.fromJson(s)).toList();
+        final trackerResult =
+            await widget.api.getDepartureGroupTrackerStrict(id);
+        if (!trackerResult.isOk) {
+          // Jangan menampilkan grup dengan 0 anggota saat request gagal.
+          if (mounted) {
+            setState(() {
+              _currentGroup = null;
+              _selectedMember = null;
+              _groupUnavailable = true;
+              _trackerError = trackerResult.failureLabel;
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+        final rawMembers =
+            (trackerResult.data['members'] as List?)?.cast<Map<String, dynamic>>() ?? [];
 
-        final double centerLat = _makkahCenter.latitude + 0.0006;
-        final double centerLon = _makkahCenter.longitude - 0.0006;
+        // Posisi muthawwif hanya dari payload tracker miliknya sendiri.
+        final selfTracker = await widget.api.getTracker();
+        final selfLocation = GeoCoordinate.fromJson(
+          (selfTracker.data['last_location'] as Map?)?.cast<String, dynamic>(),
+        );
+        final double? centerLat = selfLocation?.latitude;
+        final double? centerLon = selfLocation?.longitude;
 
         final members = rawMembers.map((m) {
           final memId = (m['identity']?['id'] as num?)?.toInt();
@@ -95,28 +171,36 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
           );
         }).toList();
 
-        final safe = members.where((m) => !m.isOutOfRadius && !m.hasActiveSos).length;
-        final outOfRad = members.where((m) => m.isOutOfRadius).length;
+        final now = DateTime.now();
+        // "Aman" hanya untuk posisi segar + jarak diketahui + di dalam radius.
+        final safe = members.where((m) => m.isSafeNowAt(now)).length;
+        final outOfRad = members
+            .where((m) => m.radiusStatus == RadiusStatus.outOfRadius)
+            .length;
+        final unknownRadius = members
+            .where((m) => m.radiusStatus == RadiusStatus.unknown)
+            .length;
         final sosCount = members.where((m) => m.hasActiveSos).length;
 
         _currentGroup = AdminDepartureGroupTrack(
           id: id,
-          code: name.startsWith('AGR-') ? name : 'AGR-12',
+          code: 'AGR-$id',
           packageName: pkgName,
-          city: 'Makkah',
-          muthawwifId: (muth?['id'] as num?)?.toInt() ?? 10,
+          city: city,
+          muthawwifId: (muth?['id'] as num?)?.toInt() ?? 0,
           muthawwifName: muthName,
           muthawwifPhone: muthPhone,
           muthawwifLat: centerLat,
           muthawwifLon: centerLon,
-          totalJemaah: members.isNotEmpty ? members.length : 24,
-          safeCount: safe > 0 ? safe : 22,
-          outOfRadiusCount: outOfRad > 0 ? outOfRad : 2,
+          totalJemaah: members.length,
+          safeCount: safe,
+          outOfRadiusCount: outOfRad,
           sosCount: sosCount,
-          members: members.isNotEmpty ? members : _buildFallbackMembers(centerLat, centerLon),
+          unknownRadiusCount: unknownRadius,
+          members: members,
         );
       } else {
-        _currentGroup = _buildDefaultMuthawwifGroup();
+        _currentGroup = null;
       }
 
       if (mounted) {
@@ -126,133 +210,11 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
       // Fallback data jika backend offline / belum ada tracker
       if (mounted) {
         setState(() {
-          _currentGroup = _buildDefaultMuthawwifGroup();
+          _currentGroup = null;
           _isLoading = false;
         });
       }
     }
-  }
-
-  AdminDepartureGroupTrack _buildDefaultMuthawwifGroup() {
-    final double centerLat = _makkahCenter.latitude + 0.0006;
-    final double centerLon = _makkahCenter.longitude - 0.0006;
-    final members = _buildFallbackMembers(centerLat, centerLon);
-
-    final safe = members.where((m) => !m.isOutOfRadius && !m.hasActiveSos).length;
-    final outOfRad = members.where((m) => m.isOutOfRadius).length;
-    final sosCount = members.where((m) => m.hasActiveSos).length;
-
-    return AdminDepartureGroupTrack(
-      id: 1,
-      code: 'AGR-12',
-      packageName: 'Umrah Plus Turki',
-      city: 'Makkah',
-      muthawwifId: 10,
-      muthawwifName: 'Ust. Felix Siauw',
-      muthawwifPhone: '081234567890',
-      muthawwifLat: centerLat,
-      muthawwifLon: centerLon,
-      totalJemaah: 24,
-      safeCount: safe > 0 ? safe : 22,
-      outOfRadiusCount: outOfRad > 0 ? outOfRad : 2,
-      sosCount: sosCount,
-      members: members,
-    );
-  }
-
-  List<AdminTrackingMember> _buildFallbackMembers(double mLat, double mLon) {
-    return [
-      AdminTrackingMember(
-        id: 101,
-        name: 'Rina Kartika',
-        phone: '08123456781',
-        locationText: 'Ajyad · 3 mnt lalu',
-        latitude: mLat - 0.0052,
-        longitude: mLon + 0.0046,
-        distanceToMuthawwifMeters: 2400,
-        hasActiveSos: false,
-      ),
-      AdminTrackingMember(
-        id: 102,
-        name: 'Hendra Wijaya',
-        phone: '08123456782',
-        locationText: 'Misfalah · 1 mnt lalu',
-        latitude: mLat - 0.0058,
-        longitude: mLon - 0.0008,
-        distanceToMuthawwifMeters: 2100,
-        hasActiveSos: false,
-      ),
-      AdminTrackingMember(
-        id: 103,
-        name: 'Zahra Anselma',
-        phone: '08123456783',
-        locationText: 'Abraj Al Bait · 1 mnt lalu',
-        latitude: mLat - 0.0034,
-        longitude: mLon - 0.0018,
-        distanceToMuthawwifMeters: 1200,
-        hasActiveSos: false,
-      ),
-      AdminTrackingMember(
-        id: 104,
-        name: 'Siti Aminah',
-        phone: '08123456784',
-        locationText: 'Dekat Gate 79, Masjidil Haram',
-        latitude: mLat - 0.0010,
-        longitude: mLon - 0.0012,
-        distanceToMuthawwifMeters: 650,
-        hasActiveSos: false,
-      ),
-      AdminTrackingMember(
-        id: 105,
-        name: 'Aisyah Rahma',
-        phone: '08123456785',
-        locationText: 'Abraj Al Bait, Lantai Dasar',
-        latitude: mLat - 0.0015,
-        longitude: mLon - 0.0028,
-        distanceToMuthawwifMeters: 1200,
-        hasActiveSos: false,
-      ),
-      AdminTrackingMember(
-        id: 106,
-        name: 'Muhammad Ridwan',
-        phone: '08123456786',
-        locationText: 'Jabal Omar · Live',
-        latitude: mLat - 0.0003,
-        longitude: mLon - 0.0024,
-        distanceToMuthawwifMeters: 400,
-        hasActiveSos: false,
-      ),
-      AdminTrackingMember(
-        id: 107,
-        name: 'Nurul Fadilah',
-        phone: '08123456787',
-        locationText: 'Jabal Omar · Live',
-        latitude: mLat - 0.0008,
-        longitude: mLon - 0.0016,
-        distanceToMuthawwifMeters: 500,
-        hasActiveSos: false,
-      ),
-      AdminTrackingMember(
-        id: 108,
-        name: 'Yusuf Habibi',
-        phone: '08123456788',
-        locationText: 'Misfalah · Live',
-        latitude: mLat - 0.0025,
-        longitude: mLon - 0.0004,
-        distanceToMuthawwifMeters: 600,
-        hasActiveSos: false,
-      ),
-      AdminTrackingMember(
-        id: 109,
-        name: 'Dedi Setiawan',
-        phone: '08123456789',
-        locationText: 'Pelataran Tawaf · Live',
-        latitude: _makkahCenter.latitude - 0.0004,
-        longitude: _makkahCenter.longitude - 0.0003,
-        distanceToMuthawwifMeters: 250,
-        hasActiveSos: false,
-      ),
-    ];
   }
 
   void _showSosPopup(AdminSosAlert alert) {
@@ -262,6 +224,7 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
       builder: (ctx) => AdminSosAlertDialog(
         alert: alert,
         isMuthawwif: true,
+        api: widget.api,
         onViewLocation: () {
           Navigator.pop(ctx);
           final match = _currentGroup?.members.firstWhere(
@@ -309,9 +272,14 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
 
   void _launchPhone(String? phone) {
     if (!mounted) return;
+    // Nomor tidak pernah dicetak ke layar untuk role muthawwif.
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Menghubungi: ${phone ?? "Nomor tidak tersedia"}...'),
+        content: Text(
+          phone == null || phone.trim().isEmpty
+              ? 'Nomor telepon anggota belum tersedia.'
+              : 'Menghubungi anggota rombongan...',
+        ),
         duration: const Duration(seconds: 2),
       ),
     );
@@ -321,10 +289,34 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Membuka petunjuk arah navigasi (${lat?.toStringAsFixed(4)}, ${lon?.toStringAsFixed(4)})...'),
+        content: Text('Membuka petunjuk arah navigasi (${formatCoordinate(lat, lon)})...'),
         duration: const Duration(seconds: 2),
       ),
     );
+  }
+
+  Future<void> _showGroupPicker() async {
+    if (_groups.isEmpty) return;
+    final selected = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: const Color(0xFFFFF9F0),
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Padding(padding: EdgeInsets.all(16), child: Text('Pilih grup', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16))),
+          for (final g in _groups)
+            ListTile(
+              title: Text('${g['name'] ?? 'Rombongan'}'),
+              subtitle: Text('${g['members'] is List ? (g['members'] as List).length : 0} jemaah'),
+              trailing: (g['id'] as num?)?.toInt() == _currentGroup?.id ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(ctx, (g['id'] as num?)?.toInt()),
+            ),
+        ]),
+      ),
+    );
+    if (selected != null && selected != _currentGroup?.id) {
+      setState(() => _selectedGroupId = selected);
+      await _loadMuthawwifTrackingData();
+    }
   }
 
   @override
@@ -338,11 +330,42 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
       );
     }
 
-    final group = _currentGroup ?? _buildDefaultMuthawwifGroup();
-    final muthawwifPos = LatLng(
-      group.muthawwifLat ?? (_makkahCenter.latitude + 0.0006),
-      group.muthawwifLon ?? (_makkahCenter.longitude - 0.0006),
-    );
+    final group = _currentGroup;
+    if (group == null) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFF9F7F2),
+        appBar: AppBar(backgroundColor: const Color(0xFFF9F7F2), title: const Text('Peta Lapangan')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _trackerError ??
+                      (_groupUnavailable
+                          ? 'Grup tidak tersedia atau akses Anda berubah.'
+                          : 'Belum ada grup bimbingan yang ditugaskan.'),
+                  textAlign: TextAlign.center,
+                ),
+                if (_groupUnavailable || _trackerError != null) ...[
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: _loadMuthawwifTrackingData,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Coba lagi'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    final LatLng? muthawwifPos =
+        (group.muthawwifLat != null && group.muthawwifLon != null)
+            ? LatLng(group.muthawwifLat!, group.muthawwifLon!)
+            : null;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF9F7F2),
@@ -353,7 +376,7 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
           FlutterMap(
             mapController: _mapController,
             options: MapOptions(
-              initialCenter: muthawwifPos,
+              initialCenter: muthawwifPos ?? _makkahCenter,
               initialZoom: 15.2,
               minZoom: 12.0,
               maxZoom: 18.0,
@@ -377,19 +400,23 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                     borderStrokeWidth: 1.5,
                   ),
                   // Radius Aman 2 km Sekitar Muthawwif
-                  CircleMarker(
-                    point: muthawwifPos,
-                    radius: 280,
-                    useRadiusInMeter: true,
-                    color: const Color(0xFF4CAF50).withValues(alpha: 0.08),
-                    borderColor: const Color(0xFF4CAF50).withValues(alpha: 0.35),
-                    borderStrokeWidth: 1.5,
-                  ),
+                  if (muthawwifPos != null)
+                    CircleMarker(
+                      point: muthawwifPos,
+                      radius: 280,
+                      useRadiusInMeter: true,
+                      color: const Color(0xFF4CAF50).withValues(alpha: 0.08),
+                      borderColor: const Color(0xFF4CAF50).withValues(alpha: 0.35),
+                      borderStrokeWidth: 1.5,
+                    ),
                 ],
               ),
 
               // Garis Putus-putus Jarak Lurus saat Tracking Jemaah (Gambar 4)
-              if (_isTrackingMember && _selectedMember?.latitude != null && _selectedMember?.longitude != null)
+              if (_isTrackingMember &&
+                  _selectedMember?.latitude != null &&
+                  _selectedMember?.longitude != null &&
+                  muthawwifPos != null)
                 PolylineLayer(
                   polylines: [
                     Polyline(
@@ -518,7 +545,11 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                   ),
 
                   // Badge Jarak Mengambang di Tengah Rute Dotted Line (Gambar 4)
-                  if (_isTrackingMember && _selectedMember?.latitude != null && _selectedMember?.longitude != null)
+                  if (_isTrackingMember &&
+                      _selectedMember?.latitude != null &&
+                      _selectedMember?.longitude != null &&
+                      muthawwifPos != null &&
+                      _selectedMember?.distanceToMuthawwifMeters != null)
                     Marker(
                       point: LatLng(
                         (muthawwifPos.latitude + _selectedMember!.latitude!) / 2,
@@ -543,7 +574,7 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                             const Icon(Icons.directions_walk_rounded, color: Color(0xFF2979FF), size: 14),
                             const SizedBox(width: 4),
                             Text(
-                              GeodesicHelper.formatDistance(_selectedMember!.distanceToMuthawwifMeters ?? 1200),
+                              GeodesicHelper.formatDistance(_selectedMember!.distanceToMuthawwifMeters!),
                               style: GoogleFonts.poppins(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
@@ -555,42 +586,13 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                       ),
                     ),
 
-                  // Marker Muthawwif ("Anda • Mutawwif")
-                  Marker(
-                    point: muthawwifPos,
-                    width: 170,
-                    height: 85,
-                    child: _buildMuthawwifMarker(),
-                  ),
-
-                  // Marker Ringkasan Anggota Dalam Haram "+16" (Gambar 3)
-                  if (!_isTrackingMember)
+                  // Marker Muthawwif ("Anda • Mutawwif") — hanya dari payload
+                  if (muthawwifPos != null)
                     Marker(
-                      point: LatLng(_makkahCenter.latitude - 0.0006, _makkahCenter.longitude - 0.0001),
-                      width: 32,
-                      height: 32,
-                      child: Container(
-                        width: 30,
-                        height: 30,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1F1F1F),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 1.5),
-                          boxShadow: const [
-                            BoxShadow(color: Colors.black26, blurRadius: 4),
-                          ],
-                        ),
-                        child: Center(
-                          child: Text(
-                            '+16',
-                            style: GoogleFonts.poppins(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
+                      point: muthawwifPos,
+                      width: 170,
+                      height: 85,
+                      child: _buildMuthawwifMarker(),
                     ),
 
                   // Marker Anggota Jemaah
@@ -684,7 +686,8 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                       )
                     else
                       // Pill Nama Rombongan: "• Rombongan AGR-12" (Gambar 3)
-                      Container(
+                      Flexible(
+                        child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                         decoration: BoxDecoration(
                           color: Colors.white,
@@ -709,16 +712,21 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                               ),
                             ),
                             const SizedBox(width: 8),
-                            Text(
-                              'Rombongan ${group.code}',
-                              style: GoogleFonts.poppins(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: _ink,
+                            Flexible(
+                              child: Text(
+                                groupDisplayLabel(group.code),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.poppins(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: _ink,
+                                ),
                               ),
                             ),
                           ],
                         ),
+                      ),
                       ),
 
                     // Map Control Floating Buttons (Kanan Atas)
@@ -733,7 +741,13 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                         _buildFloatingMapBtn(
                           icon: Icons.navigation_outlined,
                           onTap: () {
-                            _mapController.move(muthawwifPos, 15.2);
+                            if (muthawwifPos != null) {
+                              _mapController.move(muthawwifPos, 15.2);
+                            } else {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Posisi muthawwif belum tersedia.')),
+                              );
+                            }
                           },
                         ),
                         const SizedBox(height: 8),
@@ -813,29 +827,46 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                 ),
                 child: Row(
                   children: [
-                    Icon(
-                      _selectedMember!.isOutOfRadius
-                          ? Icons.warning_amber_rounded
-                          : Icons.shield_outlined,
-                      size: 18,
-                      color: _selectedMember!.isOutOfRadius
-                          ? const Color(0xFFE65100)
-                          : const Color(0xFF2E7D32),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _selectedMember!.isOutOfRadius
-                            ? 'Di luar radius aman rombongan (> 2 km)'
-                            : 'Masih dalam radius aman rombongan (< 2 km)',
-                        style: GoogleFonts.poppins(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: _selectedMember!.isOutOfRadius
-                              ? const Color(0xFFE65100)
-                              : const Color(0xFF2E7D32),
-                        ),
-                      ),
+                    Builder(
+                      builder: (context) {
+                        // Tri-state: jarak tak diketahui atau posisi lama tidak
+                        // boleh diklaim "masih dalam radius aman".
+                        final now = DateTime.now();
+                        final sel = _selectedMember!;
+                        final safe = sel.isSafeNowAt(now);
+                        final unknown =
+                            sel.radiusStatus == RadiusStatus.unknown;
+                        final color = safe
+                            ? const Color(0xFF2E7D32)
+                            : (unknown
+                                ? const Color(0xFF6B7280)
+                                : const Color(0xFFE65100));
+                        return Row(
+                          children: [
+                            Icon(
+                              safe
+                                  ? Icons.shield_outlined
+                                  : Icons.warning_amber_rounded,
+                              size: 18,
+                              color: color,
+                            ),
+                            const SizedBox(width: 8),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 240),
+                              child: Text(
+                                sel.statusBadgeAt(now),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.poppins(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: color,
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -1214,12 +1245,21 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
           const SizedBox(height: 14),
 
           // Header Bottom Sheet
-          Text(
-            'Jemaah Rombongan',
-            style: GoogleFonts.poppins(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: _ink,
+          InkWell(
+            onTap: _showGroupPicker,
+            child: Row(
+              children: [
+                Text(
+                  'Jemaah Rombongan',
+                  style: GoogleFonts.poppins(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: _ink,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                const Icon(Icons.expand_more, size: 18),
+              ],
             ),
           ),
           const SizedBox(height: 2),
@@ -1260,6 +1300,27 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
               ),
             ],
           ),
+
+          if (group.unknownRadiusCount > 0) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(Icons.help_outline_rounded,
+                    size: 14, color: Colors.grey.shade600),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${group.unknownRadiusCount} jemaah belum dapat ditentukan '
+                    '(jarak atau waktu lokasi belum tersedia) — tidak dihitung aman.',
+                    style: GoogleFonts.poppins(
+                      fontSize: 11.5,
+                      color: Colors.grey.shade700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 14),
 
           // Daftar Anggota Jemaah
@@ -1402,7 +1463,9 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    member.locationText,
+                    member.locationText.isNotEmpty
+                        ? member.locationText
+                        : member.liveStatusLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.poppins(
@@ -1440,7 +1503,7 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                   border: Border.all(color: const Color(0xFFFFCC80)),
                 ),
                 child: Text(
-                  'Di luar · ${GeodesicHelper.formatDistance(member.distanceToMuthawwifMeters ?? 2400)}',
+                  'Di luar · ${member.distanceToMuthawwifMeters == null ? 'jarak belum tersedia' : GeodesicHelper.formatDistance(member.distanceToMuthawwifMeters!)}',
                   style: GoogleFonts.poppins(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
@@ -1448,22 +1511,71 @@ class _MuthawwifMapsPageState extends State<MuthawwifMapsPage> {
                   ),
                 ),
               )
-            else
+            else if (member.latitude == null)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFE8F5E9),
+                  color: const Color(0xFFF3F4F6),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFFA5D6A7)),
+                  border: Border.all(color: const Color(0xFFD1D5DB)),
                 ),
                 child: Text(
-                  'Aman · ${GeodesicHelper.formatDistance(member.distanceToMuthawwifMeters ?? 1200)}',
+                  'Lokasi belum diketahui',
                   style: GoogleFonts.poppins(
                     fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF2E7D32),
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFF6B7280),
                   ),
                 ),
+              )
+            else
+              Builder(
+                builder: (context) {
+                  // Status mengikuti tri-state: jarak tak diketahui atau posisi
+                  // lama tidak pernah berlabel "Aman".
+                  final now = DateTime.now();
+                  final status = member.statusBadgeAt(now);
+                  final safe = member.isSafeNowAt(now);
+                  final unknown =
+                      member.radiusStatus == RadiusStatus.unknown;
+                  final bg = safe
+                      ? const Color(0xFFE8F5E9)
+                      : (unknown
+                          ? const Color(0xFFF3F4F6)
+                          : const Color(0xFFFFF6E0));
+                  final border = safe
+                      ? const Color(0xFFA5D6A7)
+                      : (unknown
+                          ? const Color(0xFFD1D5DB)
+                          : const Color(0xFFF0D8A8));
+                  final fg = safe
+                      ? const Color(0xFF2E7D32)
+                      : (unknown
+                          ? const Color(0xFF6B7280)
+                          : const Color(0xFF8D6E00));
+                  return Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: bg,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: border),
+                      ),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 150),
+                      child: Text(
+                        status,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.poppins(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: fg,
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
           ],
         ),
