@@ -9,8 +9,9 @@ import '../core/api_client.dart';
 
 import '../core/smooth_page_route.dart';
 import '../core/storage/app_storage.dart';
+import '../models/models.dart';
 import '../models/ticket_order.dart';
-import '../services/ticket_service.dart';
+import '../services/midtrans_redirect.dart';
 import '../services/travel_api.dart';
 import 'eticket_view_page.dart';
 import 'widgets/order_payment_dialog.dart';
@@ -37,7 +38,7 @@ class TicketPage extends StatefulWidget {
   State<TicketPage> createState() => _TicketPageState();
 }
 
-class _TicketPageState extends State<TicketPage> {
+class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
   late final PageController _pageController;
   int _currentTab = 0;
   bool _isLoading = false;
@@ -48,6 +49,9 @@ class _TicketPageState extends State<TicketPage> {
   TicketOrder? _selectedTicket;
   bool _openedFromTicketPage = false;
   String? _cancellingTicketId;
+  bool _needsSignIn = false;
+  String? _loadedAccountKey;
+  int _loadSeq = 0;
 
   static const Color _gold = Color(0xFFECC485);
   static const Color _ink = Color(0xFF1F1F1F);
@@ -62,7 +66,50 @@ class _TicketPageState extends State<TicketPage> {
         ? widget.initialTab.clamp(0, 2)
         : 2;
     _pageController = PageController(initialPage: _currentTab);
+    WidgetsBinding.instance.addObserver(this);
+    TravelApi.userNotifier.addListener(_onAccountChanged);
     if (!widget.isLoading) _loadTickets();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Kembali dari halaman pembayaran/checkout: segarkan status dari server.
+    if (state == AppLifecycleState.resumed && _hasSession && !_isLoading) {
+      _loadTickets();
+    }
+  }
+
+  /// Identitas akun yang sedang login; dipakai untuk membuang state saat akun berganti.
+  String? get _accountKey {
+    final user = TravelApi.userNotifier.value;
+    if (user != null) return 'user:${user.id}';
+    final token = widget.api?.client.token;
+    if (token != null && token.isNotEmpty) return 'token:$token';
+    return null;
+  }
+
+  bool get _hasSession => widget.api != null && _accountKey != null;
+
+  void _onAccountChanged() {
+    if (!mounted) return;
+    if (_accountKey == _loadedAccountKey && _hasSession) return;
+    setState(() {
+      _activeTickets = [];
+      _completedTickets = [];
+      _selectedTicket = null;
+      _openedFromTicketPage = false;
+      _cancellingTicketId = null;
+      _loadedAccountKey = null;
+      _loadError = null;
+    });
+    if (_hasSession) {
+      _loadTickets();
+    } else {
+      setState(() {
+        _needsSignIn = true;
+        _isLoading = false;
+      });
+    }
   }
 
   @override
@@ -80,46 +127,87 @@ class _TicketPageState extends State<TicketPage> {
   }
 
   Future<void> _loadTickets() async {
+    final seq = ++_loadSeq;
+    if (!_hasSession) {
+      if (mounted) {
+        setState(() {
+          _activeTickets = [];
+          _completedTickets = [];
+          _selectedTicket = null;
+          _openedFromTicketPage = false;
+          _needsSignIn = true;
+          _isLoading = false;
+          _loadError = null;
+          _loadedAccountKey = null;
+        });
+      }
+      return;
+    }
+    final accountKey = _accountKey!;
+    final accountChanged =
+        _loadedAccountKey != null && _loadedAccountKey != accountKey;
     if (mounted) {
       setState(() {
         _isLoading = true;
         _loadError = null;
+        _needsSignIn = false;
+        if (accountChanged) {
+          _activeTickets = [];
+          _completedTickets = [];
+          _selectedTicket = null;
+          _openedFromTicketPage = false;
+        }
       });
     }
     try {
-    if (widget.api == null) {
-      _activeTickets = TicketService.instance.getActiveTickets();
-      _completedTickets = TicketService.instance.getCompletedTickets();
-    } else {
       final bookings = await widget.api!.myBookings();
+      if (!mounted || seq != _loadSeq || _accountKey != accountKey) return;
       final orders = bookings.map(_fromBooking).toList();
       _activeTickets = orders.where((ticket) {
-          return ticket.statusGroup != 'completed' &&
-              ticket.statusGroup != 'cancelled';
-        }).toList();
+        return ticket.statusGroup != 'completed' &&
+            ticket.statusGroup != 'cancelled';
+      }).toList();
       _completedTickets = orders.where((ticket) {
-          return ticket.statusGroup == 'completed' ||
-              ticket.statusGroup == 'cancelled';
-        }).toList();
-    }
+        return ticket.statusGroup == 'completed' ||
+            ticket.statusGroup == 'cancelled';
+      }).toList();
+      _loadedAccountKey = accountKey;
 
       final selectedId = widget.initialTicketId ?? _selectedTicket?.id;
       if (selectedId != null) {
-      final all = [..._activeTickets, ..._completedTickets];
-      for (final ticket in all) {
-        if (ticket.id == selectedId) {
-          _selectedTicket = ticket;
-            _markAccommodationSeen(ticket);
-          break;
+        TicketOrder? match;
+        for (final ticket in [..._activeTickets, ..._completedTickets]) {
+          if (ticket.id == selectedId) {
+            match = ticket;
+            break;
+          }
+        }
+        if (match != null) {
+          _selectedTicket = match;
+          _markAccommodationSeen(match);
+        } else if (_selectedTicket != null) {
+          _selectedTicket = null;
+          _openedFromTicketPage = false;
         }
       }
-      }
     } on ApiException catch (error) {
-      _loadError = error.message;
+      if (!mounted || seq != _loadSeq) return;
+      if (error.statusCode == 401) {
+        _activeTickets = [];
+        _completedTickets = [];
+        _selectedTicket = null;
+        _openedFromTicketPage = false;
+        _loadedAccountKey = null;
+        _needsSignIn = true;
+        _loadError = null;
+      } else {
+        _loadError = error.message;
+      }
     } catch (_) {
+      if (!mounted || seq != _loadSeq) return;
       _loadError = 'Pesanan gagal dimuat. Periksa koneksi lalu coba lagi.';
     } finally {
-      if (mounted) {
+      if (mounted && seq == _loadSeq) {
         setState(() => _isLoading = false);
       }
     }
@@ -135,58 +223,101 @@ class _TicketPageState extends State<TicketPage> {
     final ticket =
         (booking['ticket'] as Map?)?.cast<String, dynamic>() ??
         const <String, dynamic>{};
-    final rawDate = (departure['departure_date'] ??
-                booking['preferred_date'] ?? booking['created_at'])?.toString();
+    final rawDate =
+        (departure['departure_date'] ??
+                booking['preferred_date'] ??
+                booking['created_at'])
+            ?.toString();
     final date = rawDate == null ? null : DateTime.tryParse(rawDate);
-    final packageName = (booking['package_name'] ??
+    final createdAtRaw = booking['created_at']?.toString();
+    final packageName =
+        (booking['package_name'] ??
                 (booking['package'] as Map?)?['name'] ??
-                '-').toString();
-    final rawAirlines = departure['airlines'];
+                '-')
+            .toString();
+    final rawAirlines = departure['airlines'] ?? ticket['airlines'];
     final airlines = rawAirlines is List
         ? rawAirlines.map((value) => '$value').toList()
         : const <String>[];
-    final flights = departure['flight_numbers'];
+    final flights = departure['flight_numbers'] ?? ticket['flight_numbers'];
     final flightNumber = flights is List
         ? flights.map((value) => '$value').join(', ')
-        : (flights?.toString() ?? 'Belum tersedia');
+        : (flights?.toString() ?? '');
+    final rawOpenPayment = billing['open_online_payment'];
+    final openPayment = rawOpenPayment is Map
+        ? rawOpenPayment.cast<String, dynamic>()
+        : null;
+    final rawHotels = departure['hotels'];
+    final hotels = rawHotels is List
+        ? rawHotels
+              .whereType<Map>()
+              .map((item) => OutlineItem.fromJson(item.cast<String, dynamic>()))
+              .toList()
+        : const <OutlineItem>[];
     return TicketOrder(
       id: (booking['booking_code'] ?? booking['id'] ?? '-').toString(),
       route: packageName,
       packageName: packageName,
-      status: (booking['status'] ?? 'new').toString(),
-      airline: airlines.isEmpty ? 'Belum tersedia' : airlines.first,
+      status: (booking['status'] ?? '').toString(),
+      airline: airlines.isEmpty
+          ? (ticket['airline']?.toString() ?? 'Belum tersedia')
+          : airlines.first,
       airlines: airlines,
       flightNumber: flightNumber,
-      departureSchedule: date == null ? '-' : '${date.day}/${date.month}/${date.year}',
-      flightRoute: '-',
+      departureSchedule: date == null
+          ? '-'
+          : '${date.day}/${date.month}/${date.year}',
+      flightRoute: (ticket['flight_route'] ?? booking['flight_route'] ?? '-')
+          .toString(),
       departureAirport: '-',
       arrivalAirport: '-',
       arrivalSchedule: '-',
       flightDuration: '-',
       passengerName: (booking['customer_name'] ?? '-').toString(),
       imageUrl: 'assets/images/Background.webp',
-      createdAt: date,
+      createdAt: createdAtRaw == null
+          ? (date ?? DateTime.fromMillisecondsSinceEpoch(0))
+          : (DateTime.tryParse(createdAtRaw) ??
+                date ??
+                DateTime.fromMillisecondsSinceEpoch(0)),
       backendBookingId: (booking['id'] as num?)?.toInt(),
       canCancel: booking['can_cancel'] as bool? ?? false,
       backendStatusLabel: booking['status_label'] as String?,
       statusGroup: booking['status_group'] as String?,
       paymentStatus: billing['payment_status'] as String?,
       paymentStatusLabel: billing['payment_status_label'] as String?,
+      pricePerPerson: (billing['price_per_person'] as num?)?.toDouble(),
+      totalPrice: (billing['total_price'] as num?)?.toDouble(),
       amountDue: (billing['remaining_amount'] as num?)?.toDouble(),
       paidAmount: (billing['paid_amount'] as num?)?.toDouble(),
+      paidAt: booking['paid_at'] as String?,
+      openOnlinePayment: openPayment,
       participantCount: (booking['participants'] as num?)?.toInt(),
       roomTypeValue: booking['room_type'] as String?,
-      returnDate: departure['return_date'] as String?,
+      returnDate: departure['return_date']?.toString(),
       paymentMethodName: booking['payment_method'] as String?,
       whatsappGroupUrlValue: departure['whatsapp_group_url'] as String?,
       tourLeaderNameValue: departure['tour_leader_name'] as String?,
       serverTicketNumber: ticket['ticket_number'] as String?,
+      qrToken: ticket['qr_token'] as String?,
+      seatInfo: ticket['seat_number']?.toString() ?? 'Belum tersedia',
+      checkedBaggage:
+          ticket['baggage_allowance']?.toString() ?? 'Belum tersedia',
+      cabinBaggage: ticket['cabin_baggage']?.toString() ?? 'Belum tersedia',
+      transitInfoValue: (ticket['transit_info'] ?? departure['transit_info'])
+          ?.toString(),
+      hotels: hotels,
+      hotelsConfirmed: departure['hotels_confirmed'] as bool?,
+      airlinesConfirmed: departure['airlines_confirmed'] as bool?,
+      accommodationUpdatedAt: departure['accommodation_updated_at']?.toString(),
     );
   }
 
+  String get _seenAccKey => 'ticket_seen_acc_${_accountKey ?? 'guest'}_';
+
   bool _isAccommodationUpdated(TicketOrder ticket) {
     if (ticket.accommodationUpdatedAt == null) return false;
-    final seen = AppStorage.instance.get('ticket_seen_acc_${ticket.id}');
+    final seen = AppStorage.instance.get('$_seenAccKey${ticket.id}');
     if (seen == null || seen.isEmpty) return true;
     try {
       final updatedDt = DateTime.parse(ticket.accommodationUpdatedAt!);
@@ -199,13 +330,17 @@ class _TicketPageState extends State<TicketPage> {
 
   void _markAccommodationSeen(TicketOrder ticket) {
     if (ticket.accommodationUpdatedAt != null) {
-      AppStorage.instance.set('ticket_seen_acc_${ticket.id}', DateTime.now().toIso8601String(),
+      AppStorage.instance.set(
+        '$_seenAccKey${ticket.id}',
+        DateTime.now().toIso8601String(),
       );
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    TravelApi.userNotifier.removeListener(_onAccountChanged);
     _pageController.dispose();
     super.dispose();
   }
@@ -256,6 +391,15 @@ class _TicketPageState extends State<TicketPage> {
   }
 
   Future<void> _handleDeleteTicket(TicketOrder ticket) async {
+    if (_cancellingTicketId != null) return;
+    if (!ticket.canCancelNow) {
+      _showMessage(
+        ticket.hasOpenOnlinePayment
+            ? 'Pesanan tidak dapat dibatalkan karena masih ada pembayaran online yang berjalan. Selesaikan atau tunggu tagihan kedaluwarsa.'
+            : 'Pesanan ini tidak dapat dibatalkan dari aplikasi.',
+      );
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -265,8 +409,12 @@ class _TicketPageState extends State<TicketPage> {
           style: GoogleFonts.poppins(fontWeight: FontWeight.w700, fontSize: 17),
         ),
         content: Text(
-          'Apakah Anda yakin ingin membatalkan pesanan ${ticket.packageName} (${ticket.id})? Pembatalan hanya berhasil jika status pesanan masih memenuhi ketentuan.',
-          style: GoogleFonts.poppins(fontSize: 13, height: 1.45, color: Colors.grey.shade700,
+          'Pesanan ${ticket.packageName} (${ticket.id}) akan dibatalkan di server. '
+          'Kursi yang dipesan akan dilepas dan pembatalan tidak dapat dibatalkan dari aplikasi.',
+          style: GoogleFonts.poppins(
+            fontSize: 13,
+            height: 1.45,
+            color: Colors.grey.shade700,
           ),
         ),
         actions: [
@@ -274,7 +422,9 @@ class _TicketPageState extends State<TicketPage> {
             onPressed: () => Navigator.pop(ctx, false),
             child: Text(
               'Kembali',
-              style: GoogleFonts.poppins(fontWeight: FontWeight.w600, color: Colors.grey.shade600,
+              style: GoogleFonts.poppins(
+                fontWeight: FontWeight.w600,
+                color: Colors.grey.shade600,
               ),
             ),
           ),
@@ -282,12 +432,15 @@ class _TicketPageState extends State<TicketPage> {
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFFC0392B),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
               ),
             ),
             child: Text(
               'Ya, Batalkan',
-              style: GoogleFonts.poppins(fontWeight: FontWeight.w600, color: Colors.white,
+              style: GoogleFonts.poppins(
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
               ),
             ),
           ),
@@ -295,92 +448,164 @@ class _TicketPageState extends State<TicketPage> {
       ),
     );
 
-    if (!mounted) return;
-    if (confirmed == true) {
-      if (!ticket.canCancel) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Pesanan ini sudah tidak dapat dibatalkan.'),
-          ),
-        );
-        return;
-      }
-      setState(() => _cancellingTicketId = ticket.id);
-      try {
-        String message;
-        if (widget.api == null) {
-      await TicketService.instance.cancelTicket(ticket.id);
-          message = 'Pesanan ${ticket.id} berhasil dibatalkan.';
-        } else {
-          final bookingId = ticket.backendBookingId;
-          if (bookingId == null) {
-            throw ApiException('ID pemesanan dari server tidak tersedia.');
-          }
-          final result = await widget.api!.cancelBooking(bookingId);
-          message = result['message'] as String;
-        }
-        if (!mounted) return;
+    if (!mounted || confirmed != true) return;
+    if (_cancellingTicketId != null) return;
+    final api = widget.api;
+    final bookingId = ticket.backendBookingId;
+    if (api == null || !_hasSession || bookingId == null) {
+      _showMessage(
+        'Hubungkan ke akun Anda untuk membatalkan pesanan ini.',
+        backgroundColor: Colors.red.shade700,
+      );
+      return;
+    }
 
+    setState(() => _cancellingTicketId = ticket.id);
+    try {
+      final result = await api.cancelBooking(bookingId);
+      if (!mounted) return;
       setState(() {
         _selectedTicket = null;
         _openedFromTicketPage = false;
-        });
-        await _loadTickets();
-        if (!mounted) return;
-        _showMessage(message, backgroundColor: const Color(0xFFC0392B));
-        _switchTab(0);
-      } on ApiException catch (error) {
-        _showMessage(error.message, backgroundColor: Colors.red.shade700);
-      } catch (_) {
-        _showMessage(
-          'Pesanan gagal dibatalkan. Silakan coba lagi.',
-          backgroundColor: Colors.red,
-        );
-      } finally {
-        if (mounted) setState(() => _cancellingTicketId = null);
+      });
+      await _loadTickets();
+      if (!mounted) return;
+      _showMessage(
+        result['message'] as String? ?? 'Pemesanan berhasil dibatalkan.',
+        backgroundColor: const Color(0xFF2E7D32),
+      );
+      _switchTab(0);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      String message;
+      if (error.statusCode == 422) {
+        final fieldMessages = error.errors['booking'];
+        message = (fieldMessages != null && fieldMessages.isNotEmpty)
+            ? fieldMessages.first
+            : (error.message.trim().isNotEmpty
+                  ? error.message
+                  : 'Pesanan tidak dapat dibatalkan saat ini.');
+      } else if (error.statusCode == null) {
+        message =
+            'Server tidak merespons sehingga status pembatalan belum dapat dipastikan. Data pesanan dimuat ulang; periksa status terbaru.';
+      } else {
+        message = error.message;
       }
+      await _loadTickets();
+      if (!mounted) return;
+      _showMessage(message, backgroundColor: Colors.red.shade700);
+    } catch (_) {
+      if (!mounted) return;
+      await _loadTickets();
+      if (!mounted) return;
+      _showMessage(
+        'Pesanan gagal dibatalkan. Data pesanan dimuat ulang; periksa status terbaru.',
+        backgroundColor: Colors.red.shade700,
+      );
+    } finally {
+      if (mounted) setState(() => _cancellingTicketId = null);
+    }
+  }
+
+  Future<void> _checkOrderStatus() async {
+    if (!_hasSession) {
+      _showMessage('Masuk ke akun Anda untuk memeriksa status pesanan.');
+      return;
+    }
+    await _loadTickets();
+    if (!mounted) return;
+    if (_loadError != null) {
+      _showMessage(_loadError!, backgroundColor: Colors.red.shade700);
+    } else {
+      _showMessage('Status pesanan diperbarui dari server.');
     }
   }
 
   Future<void> _openETicket(TicketOrder ticket) async {
-    if (widget.api == null) {
-      Navigator.of(
-        context,
-      ).push(SmoothPageRoute(page: ETicketViewPage(ticket: ticket)));
-      return;
-    }
+    final api = widget.api;
     final bookingId = ticket.backendBookingId;
-    if (bookingId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('ID pemesanan dari server tidak tersedia.'),
-        ),
-      );
+    if (api == null || !_hasSession || bookingId == null) {
+      _showMessage('Masuk ke akun Anda untuk membuka e-tiket resmi.');
       return;
     }
     try {
-      final data = await widget.api!.bookingTicket(bookingId);
+      final data = await api.bookingTicket(bookingId);
       if (!mounted) return;
-      final token = data['qr_token'] as String?;
-      if (token == null || token.isEmpty) {
-        _showMessage(
-          'E-tiket resmi akan tersedia setelah pesanan dikonfirmasi.',
-        );
-        return;
-      }
+      final token = data['qr_token'];
+      final rawAirlines = data['airlines'];
+      final airlines = rawAirlines is List
+          ? rawAirlines.map((value) => '$value').toList()
+          : const <String>[];
+      final rawFlights = data['flight_numbers'];
+      final flightNumber = rawFlights is List
+          ? rawFlights.map((value) => '$value').join(', ')
+          : (rawFlights?.toString() ?? ticket.flightNumber);
+      final status = data['status']?.toString();
+      final validToken = token is String && token.isNotEmpty ? token : null;
       final ticketData = ticket.copyWith(
-        qrToken: token,
+        status: (status != null && status.isNotEmpty) ? status : ticket.status,
+        qrToken: validToken,
+        clearQrToken: token == null || token is! String || token.isEmpty,
         serverTicketNumber: data['ticket_number'] as String?,
+        seatInfo: data['seat_number']?.toString() ?? ticket.seatInfo,
+        checkedBaggage:
+            data['baggage_allowance']?.toString() ?? ticket.checkedBaggage,
+        flightNumber: flightNumber.isNotEmpty
+            ? flightNumber
+            : ticket.flightNumber,
+        airlines: airlines.isNotEmpty ? airlines : ticket.airlines,
+        airline: airlines.isNotEmpty ? airlines.first : ticket.airline,
+        transitInfoValue:
+            data['transit_info']?.toString() ?? ticket.transitInfoValue,
+        id: (data['booking_code']?.toString().isNotEmpty == true)
+            ? data['booking_code'].toString()
+            : ticket.id,
       );
       if (!mounted) return;
       Navigator.of(
         context,
       ).push(SmoothPageRoute(page: ETicketViewPage(ticket: ticketData)));
     } on ApiException catch (error) {
+      if (!mounted) return;
       _showMessage(error.message, backgroundColor: Colors.red.shade700);
     } catch (_) {
+      if (!mounted) return;
       _showMessage(
         'E-tiket gagal dimuat. Coba lagi.',
+        backgroundColor: Colors.red.shade700,
+      );
+    }
+  }
+
+  Future<void> _continueOnlinePayment(TicketOrder ticket) async {
+    final open = ticket.openOnlinePayment;
+    if (open == null) {
+      _showMessage('Tidak ada tagihan online yang sedang berjalan.');
+      return;
+    }
+    final isProduction = open['is_production'] == true;
+    final url = MidtransRedirect.validate(
+      open['redirect_url']?.toString(),
+      isProduction: isProduction,
+    );
+    if (url == null) {
+      _showMessage(
+        'Tautan pembayaran yang sedang berjalan tidak valid. Periksa status pesanan lalu coba lagi.',
+        backgroundColor: Colors.red.shade700,
+      );
+      return;
+    }
+    try {
+      final opened = await launchUrl(url, mode: LaunchMode.externalApplication);
+      if (!opened) {
+        _showMessage(
+          'Halaman pembayaran tidak dapat dibuka.',
+          backgroundColor: Colors.red.shade700,
+        );
+      }
+    } catch (_) {
+      _showMessage(
+        'Halaman pembayaran tidak dapat dibuka.',
         backgroundColor: Colors.red.shade700,
       );
     }
@@ -395,10 +620,15 @@ class _TicketPageState extends State<TicketPage> {
       );
       return;
     }
+    if (ticket.hasOpenOnlinePayment) {
+      _continueOnlinePayment(ticket);
+      return;
+    }
     showDialog<void>(
       context: context,
       builder: (_) => OrderPaymentDialog(
-        api: widget.api!, ticket: ticket,
+        api: widget.api!,
+        ticket: ticket,
         onUpdated: _loadTickets,
       ),
     );
@@ -465,7 +695,9 @@ class _TicketPageState extends State<TicketPage> {
               child: Column(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 4,
                     ),
                     child: Row(
                       children: [
@@ -498,7 +730,10 @@ class _TicketPageState extends State<TicketPage> {
                                 ),
                               ],
                             ),
-                            child: const Icon(Icons.arrow_back, color: _ink, size: 18,
+                            child: const Icon(
+                              Icons.arrow_back,
+                              color: _ink,
+                              size: 18,
                             ),
                           ),
                         ),
@@ -507,7 +742,9 @@ class _TicketPageState extends State<TicketPage> {
                             child: Text(
                               _currentTab == 2
                                   ? 'Detail Order'
-                                  : (_currentTab == 1 ? 'Riwayat Order' : 'Tiket Saya'),
+                                  : (_currentTab == 1
+                                        ? 'Riwayat Order'
+                                        : 'Tiket Saya'),
                               style: GoogleFonts.poppins(
                                 fontSize: 20,
                                 fontWeight: FontWeight.w700,
@@ -543,11 +780,20 @@ class _TicketPageState extends State<TicketPage> {
                           ),
                           child: Row(
                             children: [
-                              _buildSegmentButton(0, 'Tiket Saya', Icons.confirmation_num_outlined,
+                              _buildSegmentButton(
+                                0,
+                                'Tiket Saya',
+                                Icons.confirmation_num_outlined,
                               ),
-                              _buildSegmentButton(1, 'Riwayat Order', Icons.format_list_bulleted_rounded,
+                              _buildSegmentButton(
+                                1,
+                                'Riwayat Order',
+                                Icons.format_list_bulleted_rounded,
                               ),
-                              _buildSegmentButton(2, 'Detail Order', Icons.description_outlined,
+                              _buildSegmentButton(
+                                2,
+                                'Detail Order',
+                                Icons.description_outlined,
                               ),
                             ],
                           ),
@@ -628,7 +874,9 @@ class _TicketPageState extends State<TicketPage> {
                   style: GoogleFonts.poppins(
                     fontSize: 11,
                     fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                    color: isSelected ? _ink : Colors.white.withValues(alpha: 0.8),
+                    color: isSelected
+                        ? _ink
+                        : Colors.white.withValues(alpha: 0.8),
                   ),
                 ),
               ),
@@ -685,11 +933,50 @@ class _TicketPageState extends State<TicketPage> {
     );
   }
 
+  Widget _buildSignInView() {
+    return SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      child: Container(
+        height: 380,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.lock_outline_rounded,
+              size: 56,
+              color: Colors.grey.shade400,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Masuk untuk Melihat Tiket',
+              style: GoogleFonts.poppins(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Tiket dan riwayat resmi hanya tersedia setelah Anda masuk ke akun.',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.poppins(
+                fontSize: 12,
+                color: Colors.grey.shade600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildTiketSayaTab() {
     if (_isLoading) {
       return _buildSkeletonTicketList();
     }
     if (_loadError != null) return _buildLoadErrorView();
+    if (_needsSignIn) return _buildSignInView();
 
     if (_activeTickets.isEmpty) {
       return RefreshIndicator(
@@ -704,19 +991,26 @@ class _TicketPageState extends State<TicketPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.airplane_ticket_outlined, size: 56, color: Colors.grey.shade400,
+                Icon(
+                  Icons.airplane_ticket_outlined,
+                  size: 56,
+                  color: Colors.grey.shade400,
                 ),
                 const SizedBox(height: 12),
                 Text(
                   'Belum Ada Tiket Aktif',
-                  style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.w700,
+                  style: GoogleFonts.poppins(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 6),
                 Text(
                   'Tiket perjalanan Anda yang akan datang akan tampil di sini.',
                   textAlign: TextAlign.center,
-                  style: GoogleFonts.poppins(fontSize: 12, color: Colors.grey.shade600,
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    color: Colors.grey.shade600,
                   ),
                 ),
               ],
@@ -750,6 +1044,7 @@ class _TicketPageState extends State<TicketPage> {
     }
 
     if (_loadError != null) return _buildLoadErrorView();
+    if (_needsSignIn) return _buildSignInView();
 
     if (_completedTickets.isEmpty) {
       return RefreshIndicator(
@@ -764,19 +1059,26 @@ class _TicketPageState extends State<TicketPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.history_rounded, size: 56, color: Colors.grey.shade400,
+                Icon(
+                  Icons.history_rounded,
+                  size: 56,
+                  color: Colors.grey.shade400,
                 ),
                 const SizedBox(height: 12),
                 Text(
                   'Belum Ada Riwayat Order',
-                  style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.w700,
+                  style: GoogleFonts.poppins(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 6),
                 Text(
                   'Pesanan perjalanan yang telah selesai akan diarsipkan di sini.',
                   textAlign: TextAlign.center,
-                  style: GoogleFonts.poppins(fontSize: 12, color: Colors.grey.shade600,
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    color: Colors.grey.shade600,
                   ),
                 ),
               ],
@@ -809,6 +1111,7 @@ class _TicketPageState extends State<TicketPage> {
       return _buildSkeletonDetailView();
     }
     if (_loadError != null) return _buildLoadErrorView();
+    if (_needsSignIn) return _buildSignInView();
 
     final ticket = _selectedTicket;
 
@@ -853,18 +1156,24 @@ class _TicketPageState extends State<TicketPage> {
                     },
                     borderRadius: BorderRadius.circular(20),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
                       ),
                       decoration: BoxDecoration(
                         color: Colors.white.withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.35),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.35),
                         ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.swap_horiz_rounded, size: 14, color: Colors.white,
+                          const Icon(
+                            Icons.swap_horiz_rounded,
+                            size: 14,
+                            color: Colors.white,
                           ),
                           const SizedBox(width: 4),
                           Text(
@@ -890,7 +1199,7 @@ class _TicketPageState extends State<TicketPage> {
             // 2. WhatsApp Community Card: Grup WhatsApp Keberangkatan (Gambar 2)
             if (ticket.whatsappGroupUrl.isNotEmpty) ...[
               _buildWhatsAppCommunityCard(ticket),
-            const SizedBox(height: 16),
+              const SizedBox(height: 16),
             ],
 
             // 3. Detail Penerbangan (Gambar 2)
@@ -937,18 +1246,26 @@ class _TicketPageState extends State<TicketPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.inbox_outlined, size: 54, color: Colors.grey.shade400,
+                Icon(
+                  Icons.inbox_outlined,
+                  size: 54,
+                  color: Colors.grey.shade400,
                 ),
                 const SizedBox(height: 12),
                 Text(
                   'Belum Ada Pesanan',
-                  style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.w700, color: _ink,
+                  style: GoogleFonts.poppins(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: _ink,
                   ),
                 ),
                 const SizedBox(height: 6),
                 Text(
                   'Belum ada tiket atau pesanan yang terdaftar.',
-                  style: GoogleFonts.poppins(fontSize: 12, color: Colors.grey.shade600,
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    color: Colors.grey.shade600,
                   ),
                   textAlign: TextAlign.center,
                 ),
@@ -991,7 +1308,10 @@ class _TicketPageState extends State<TicketPage> {
                       color: _gold.withValues(alpha: 0.15),
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.touch_app_rounded, color: Color(0xFF8B6B23), size: 18,
+                    child: const Icon(
+                      Icons.touch_app_rounded,
+                      color: Color(0xFF8B6B23),
+                      size: 18,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -1001,12 +1321,17 @@ class _TicketPageState extends State<TicketPage> {
                       children: [
                         Text(
                           'Pilih Pesanan',
-                          style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w700, color: _ink,
+                          style: GoogleFonts.poppins(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: _ink,
                           ),
                         ),
                         Text(
                           'Pilih salah satu pesanan untuk melihat detail rincian:',
-                          style: GoogleFonts.poppins(fontSize: 11, color: Colors.grey.shade600,
+                          style: GoogleFonts.poppins(
+                            fontSize: 11,
+                            color: Colors.grey.shade600,
                           ),
                         ),
                       ],
@@ -1061,7 +1386,9 @@ class _TicketPageState extends State<TicketPage> {
                   children: [
                     Flexible(
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
                         ),
                         decoration: BoxDecoration(
                           color: const Color(0xFFF5F5F5),
@@ -1128,7 +1455,7 @@ class _TicketPageState extends State<TicketPage> {
                             ),
                           ),
                           Text(
-                            '${ticket.originCode} → ${ticket.destinationCode} • ${ticket.departureSchedule}',
+                            '${ticket.departureSchedule} • ${ticket.statusLabel}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.poppins(
@@ -1225,48 +1552,56 @@ class _TicketPageState extends State<TicketPage> {
                   children: [
                     Flexible(
                       child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
                         ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE8F5E9),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.info_outline_rounded, size: 12, color: Color(0xFF2E7D32),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE8F5E9),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.info_outline_rounded,
+                              size: 12,
+                              color: Color(0xFF2E7D32),
                             ),
-                          const SizedBox(width: 4),
+                            const SizedBox(width: 4),
                             Flexible(
                               child: Text(
                                 ticket.statusLabel,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.poppins(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
-                              color: const Color(0xFF2E7D32),
-                            ),
-                          ),
+                                style: GoogleFonts.poppins(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF2E7D32),
+                                ),
+                              ),
                             ),
                           ],
+                        ),
                       ),
                     ),
-                    ),
                     const Spacer(),
-                    if (ticket.canCancel)
+                    if (ticket.canCancelNow)
                       IconButton(
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                      icon: Icon(Icons.delete_outline_rounded, color: _cancellingTicketId == ticket.id
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        icon: Icon(
+                          Icons.delete_outline_rounded,
+                          color: _cancellingTicketId == ticket.id
                               ? Colors.grey
-                              : Colors.redAccent, size: 20,
+                              : Colors.redAccent,
+                          size: 20,
                         ),
-                      tooltip: 'Batalkan Pesanan',
-                      onPressed: _cancellingTicketId == ticket.id
+                        tooltip: 'Batalkan Pesanan',
+                        onPressed: _cancellingTicketId == ticket.id
                             ? null
                             : () => _handleDeleteTicket(ticket),
-                    ),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -1307,7 +1642,9 @@ class _TicketPageState extends State<TicketPage> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFF25D366).withValues(alpha: 0.6), width: 1.2,
+        border: Border.all(
+          color: const Color(0xFF25D366).withValues(alpha: 0.6),
+          width: 1.2,
         ),
         boxShadow: [
           BoxShadow(
@@ -1387,17 +1724,20 @@ class _TicketPageState extends State<TicketPage> {
                       mode: LaunchMode.externalApplication,
                     )) {
                   if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
+                    ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
-                    content: Text(
+                        content: Text(
                           'Tautan grup WhatsApp tidak dapat dibuka.',
                         ),
-                  ),
-                );
+                      ),
+                    );
                   }
                 }
               },
-              icon: const Icon(Icons.chat_rounded, color: Colors.white, size: 18,
+              icon: const Icon(
+                Icons.chat_rounded,
+                color: Colors.white,
+                size: 18,
               ),
               label: Text(
                 'Gabung Grup WhatsApp',
@@ -1410,7 +1750,8 @@ class _TicketPageState extends State<TicketPage> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF25D366),
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 elevation: 0,
               ),
@@ -1433,11 +1774,14 @@ class _TicketPageState extends State<TicketPage> {
               ),
               InkWell(
                 onTap: () {
-                  Clipboard.setData(ClipboardData(text: 'https://${ticket.whatsappGroupUrl}'),
+                  Clipboard.setData(
+                    ClipboardData(text: 'https://${ticket.whatsappGroupUrl}'),
                   );
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('Tautan grup WhatsApp disalin!', style: GoogleFonts.poppins(fontSize: 13),
+                      content: Text(
+                        'Tautan grup WhatsApp disalin!',
+                        style: GoogleFonts.poppins(fontSize: 13),
                       ),
                       backgroundColor: const Color(0xFF2E7D32),
                       behavior: SnackBarBehavior.floating,
@@ -1446,12 +1790,17 @@ class _TicketPageState extends State<TicketPage> {
                 },
                 borderRadius: BorderRadius.circular(6),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.copy_rounded, size: 14, color: Colors.grey.shade600,
+                      Icon(
+                        Icons.copy_rounded,
+                        size: 14,
+                        color: Colors.grey.shade600,
                       ),
                       const SizedBox(width: 4),
                       Text(
@@ -1511,7 +1860,9 @@ class _TicketPageState extends State<TicketPage> {
                       children: [
                         Flexible(
                           child: Text(
-                            ticket.airlines.isNotEmpty ? ticket.airlines.join(', ') : ticket.airline,
+                            ticket.airlines.isNotEmpty
+                                ? ticket.airlines.join(', ')
+                                : ticket.airline,
                             style: GoogleFonts.poppins(
                               fontSize: 13,
                               fontWeight: FontWeight.w800,
@@ -1522,18 +1873,26 @@ class _TicketPageState extends State<TicketPage> {
                         if (ticket.airlinesConfirmed != null) ...[
                           const SizedBox(width: 6),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: ticket.airlinesConfirmed! ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+                              color: ticket.airlinesConfirmed!
+                                  ? const Color(0xFFDCFCE7)
+                                  : const Color(0xFFFEF3C7),
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
-                              ticket.airlinesConfirmed! ? 'Sudah pasti' : 'Rencana (atau setaraf)',
+                              ticket.airlinesConfirmed!
+                                  ? 'Sudah pasti'
+                                  : 'Rencana (atau setaraf)',
                               style: TextStyle(
                                 fontSize: 9.5,
                                 fontWeight: FontWeight.w700,
-                                color: ticket.airlinesConfirmed! ? const Color(0xFF15803D) : const Color(0xFFB45309),
+                                color: ticket.airlinesConfirmed!
+                                    ? const Color(0xFF15803D)
+                                    : const Color(0xFFB45309),
                               ),
                             ),
                           ),
@@ -1568,7 +1927,7 @@ class _TicketPageState extends State<TicketPage> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${ticket.originCity} (${ticket.originCode}) → ${ticket.destinationCity} (${ticket.destinationCode})',
+                      ticket.routeDescription,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.poppins(
@@ -1616,12 +1975,15 @@ class _TicketPageState extends State<TicketPage> {
             children: [
               _buildDetailRow('Paket', ticket.packageName),
               const Divider(height: 20, thickness: 0.8),
-              _buildDetailRow('Keberangkatan', ticket.departureSchedule.split(' - ').first,
+              _buildDetailRow(
+                'Keberangkatan',
+                ticket.departureSchedule.split(' - ').first,
               ),
               const Divider(height: 20, thickness: 0.8),
               _buildDetailRow('Kepulangan', ticket.returnDateFormatted),
               const Divider(height: 20, thickness: 0.8),
-              _buildDetailRow('Jumlah Peserta',
+              _buildDetailRow(
+                'Jumlah Peserta',
                 ticket.participantCount == null
                     ? 'Belum tersedia'
                     : '${ticket.participantCount} peserta',
@@ -1634,7 +1996,9 @@ class _TicketPageState extends State<TicketPage> {
                   'Hotel',
                   ticket.hotels.map((h) => h.text).join(' · ') +
                       (ticket.hotelsConfirmed != null
-                          ? (ticket.hotelsConfirmed! ? ' (Sudah pasti)' : ' (Rencana/setaraf)')
+                          ? (ticket.hotelsConfirmed!
+                                ? ' (Sudah pasti)'
+                                : ' (Rencana/setaraf)')
                           : ''),
                 ),
               ],
@@ -1674,6 +2038,17 @@ class _TicketPageState extends State<TicketPage> {
           child: Column(
             children: [
               _buildDetailRow('Metode', ticket.paymentMethod),
+              if (ticket.pricePerPerson != null) ...[
+                const Divider(height: 20, thickness: 0.8),
+                _buildDetailRow(
+                  'Harga per peserta',
+                  ticket.pricePerPersonFormatted,
+                ),
+              ],
+              if (ticket.totalPrice != null) ...[
+                const Divider(height: 20, thickness: 0.8),
+                _buildDetailRow('Total tagihan', ticket.totalPriceFormatted),
+              ],
               const Divider(height: 20, thickness: 0.8),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1686,7 +2061,9 @@ class _TicketPageState extends State<TicketPage> {
                     ),
                   ),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 3,
                     ),
                     decoration: BoxDecoration(
                       color: ticket.paymentStatus == 'paid'
@@ -1707,6 +2084,10 @@ class _TicketPageState extends State<TicketPage> {
                   ),
                 ],
               ),
+              if (ticket.paymentStatus == 'paid' && ticket.paidAt != null) ...[
+                const Divider(height: 20, thickness: 0.8),
+                _buildDetailRow('Waktu bayar', _formatDateTime(ticket.paidAt)),
+              ],
               const Divider(height: 24, thickness: 1.2),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1733,21 +2114,39 @@ class _TicketPageState extends State<TicketPage> {
               ),
               if (ticket.amountDue != null) ...[
                 const Divider(height: 20, thickness: 0.8),
-                _buildDetailRow(
-                  'Sisa tagihan',
-                  'Rp ${ticket.amountDue!.toStringAsFixed(0)}',
+                _buildDetailRow('Sisa tagihan', ticket.remainingFormatted),
+              ],
+              if (ticket.hasOpenOnlinePayment) ...[
+                const Divider(height: 20, thickness: 0.8),
+                Text(
+                  'Masih ada tagihan online yang berjalan. Selesaikan pembayaran atau tunggu kedaluwarsa sebelum membatalkan pesanan.',
+                  style: GoogleFonts.poppins(
+                    fontSize: 11,
+                    height: 1.4,
+                    color: const Color(0xFF856404),
+                  ),
                 ),
               ],
-              if (widget.api != null &&
-                  ticket.backendBookingId != null &&
-                  ticket.paymentStatus != 'paid') ...[
+              if (widget.api != null && ticket.backendBookingId != null) ...[
                 const SizedBox(height: 14),
+                if (!ticket.isCancelled && ticket.paymentStatus != 'paid')
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: ticket.hasOpenOnlinePayment
+                          ? () => _continueOnlinePayment(ticket)
+                          : () => _showPaymentProofDialog(ticket),
+                      icon: const Icon(Icons.payment_outlined),
+                      label: Text(_paymentActionLabel(ticket)),
+                    ),
+                  ),
+                const SizedBox(height: 8),
                 SizedBox(
                   width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: () => _showPaymentProofDialog(ticket),
-                    icon: const Icon(Icons.payment_outlined),
-                    label: const Text('Bayar / unggah bukti'),
+                  child: TextButton.icon(
+                    onPressed: _checkOrderStatus,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('Cek Status'),
                   ),
                 ),
               ],
@@ -1756,6 +2155,22 @@ class _TicketPageState extends State<TicketPage> {
         ),
       ],
     );
+  }
+
+  String _paymentActionLabel(TicketOrder ticket) {
+    if (ticket.hasOpenOnlinePayment) return 'Lanjutkan pembayaran';
+    if (ticket.paymentStatus == 'partially_paid') return 'Lunasi Sisa';
+    if (ticket.paymentStatus == 'waiting_verification') return 'Unggah Bukti';
+    return 'Bayar / unggah bukti';
+  }
+
+  String _formatDateTime(String? raw) {
+    if (raw == null || raw.isEmpty) return 'Belum tersedia';
+    final parsed = DateTime.tryParse(raw);
+    if (parsed == null) return raw;
+    final local = parsed.toLocal();
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${two(local.day)}/${two(local.month)}/${local.year} ${two(local.hour)}:${two(local.minute)}';
   }
 
   Widget _buildTourLeaderCard(TicketOrder ticket) {
@@ -1837,7 +2252,9 @@ class _TicketPageState extends State<TicketPage> {
                 onTap: () {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('Menghubungi ${ticket.tourLeaderName}...', style: GoogleFonts.poppins(fontSize: 13),
+                      content: Text(
+                        'Menghubungi ${ticket.tourLeaderName}...',
+                        style: GoogleFonts.poppins(fontSize: 13),
                       ),
                       backgroundColor: _ink,
                       behavior: SnackBarBehavior.floating,
@@ -1853,7 +2270,10 @@ class _TicketPageState extends State<TicketPage> {
                     shape: BoxShape.circle,
                     border: Border.all(color: Colors.grey.shade300),
                   ),
-                  child: const Icon(Icons.phone_outlined, color: _ink, size: 18,
+                  child: const Icon(
+                    Icons.phone_outlined,
+                    color: _ink,
+                    size: 18,
                   ),
                 ),
               ),
@@ -1863,7 +2283,9 @@ class _TicketPageState extends State<TicketPage> {
                 onTap: () {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('Membuka chat WhatsApp ${ticket.tourLeaderName}...', style: GoogleFonts.poppins(fontSize: 13),
+                      content: Text(
+                        'Membuka chat WhatsApp ${ticket.tourLeaderName}...',
+                        style: GoogleFonts.poppins(fontSize: 13),
                       ),
                       backgroundColor: const Color(0xFF25D366),
                       behavior: SnackBarBehavior.floating,
@@ -1878,7 +2300,10 @@ class _TicketPageState extends State<TicketPage> {
                     color: Color(0xFFE8F5E9),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(Icons.chat_bubble_outline_rounded, color: Color(0xFF25D366), size: 18,
+                  child: const Icon(
+                    Icons.chat_bubble_outline_rounded,
+                    color: Color(0xFF25D366),
+                    size: 18,
                   ),
                 ),
               ),
@@ -1895,9 +2320,7 @@ class _TicketPageState extends State<TicketPage> {
       children: [
         Text(
           label,
-          style: GoogleFonts.poppins(
-            fontSize: 12,
-            color: Colors.grey.shade600),
+          style: GoogleFonts.poppins(fontSize: 12, color: Colors.grey.shade600),
         ),
         Flexible(
           child: Text(
@@ -1917,7 +2340,10 @@ class _TicketPageState extends State<TicketPage> {
   // ===========================================================================
   // KARTU TIKET (Reusable Card untuk Tab 0, 1, dan 2)
   // ===========================================================================
-  Widget _buildTicketCard(TicketOrder ticket, {required bool isHistory, bool isDetailMode = false,
+  Widget _buildTicketCard(
+    TicketOrder ticket, {
+    required bool isHistory,
+    bool isDetailMode = false,
   }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -1936,8 +2362,7 @@ class _TicketPageState extends State<TicketPage> {
         color: Colors.transparent,
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
-          onTap: isHistory
-              ? () => _openETicket(ticket) : null,
+          onTap: isHistory ? () => _openETicket(ticket) : null,
           borderRadius: BorderRadius.circular(16),
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -2016,7 +2441,9 @@ class _TicketPageState extends State<TicketPage> {
 
                 // Baris Tengah: Container Rincian Penerbangan
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
                   ),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(12),
@@ -2030,7 +2457,9 @@ class _TicketPageState extends State<TicketPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            ticket.airlines.isNotEmpty ? ticket.airlines.join(', ') : ticket.airline,
+                            ticket.airlines.isNotEmpty
+                                ? ticket.airlines.join(', ')
+                                : ticket.airline,
                             style: GoogleFonts.poppins(
                               fontSize: 13,
                               fontWeight: FontWeight.w800,
@@ -2039,7 +2468,9 @@ class _TicketPageState extends State<TicketPage> {
                           ),
                           Text(
                             ticket.flightNumber,
-                            style: GoogleFonts.poppins(fontSize: 11, color: Colors.grey.shade600,
+                            style: GoogleFonts.poppins(
+                              fontSize: 11,
+                              color: Colors.grey.shade600,
                             ),
                           ),
                         ],
@@ -2054,14 +2485,18 @@ class _TicketPageState extends State<TicketPage> {
                               ticket.departureSchedule,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: GoogleFonts.poppins(fontSize: 10.5, fontWeight: FontWeight.w600,
+                              style: GoogleFonts.poppins(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                             Text(
                               ticket.flightRoute,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: GoogleFonts.poppins(fontSize: 10, color: Colors.grey.shade600,
+                              style: GoogleFonts.poppins(
+                                fontSize: 10,
+                                color: Colors.grey.shade600,
                               ),
                             ),
                           ],
@@ -2093,7 +2528,7 @@ class _TicketPageState extends State<TicketPage> {
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: isDetailMode && ticket.canCancel
+                        child: isDetailMode && ticket.canCancelNow
                             ? _buildActionButton(
                                 label: 'Batalkan',
                                 icon: Icons.delete_outline_rounded,
@@ -2179,7 +2614,10 @@ class _TicketPageState extends State<TicketPage> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.access_time_rounded, size: 12, color: Color(0xFF856404),
+            const Icon(
+              Icons.access_time_rounded,
+              size: 12,
+              color: Color(0xFF856404),
             ),
             const SizedBox(width: 4),
             Flexible(
@@ -2187,7 +2625,10 @@ class _TicketPageState extends State<TicketPage> {
                 'Menunggu Pembayaran',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.poppins(fontSize: 9.5, fontWeight: FontWeight.w600, color: const Color(0xFF856404),
+                style: GoogleFonts.poppins(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF856404),
                 ),
               ),
             ),
@@ -2206,7 +2647,10 @@ class _TicketPageState extends State<TicketPage> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.check_circle_rounded, size: 12, color: Color(0xFF155724),
+            const Icon(
+              Icons.check_circle_rounded,
+              size: 12,
+              color: Color(0xFF155724),
             ),
             const SizedBox(width: 4),
             Flexible(
@@ -2214,7 +2658,10 @@ class _TicketPageState extends State<TicketPage> {
                 'Sudah Dibayar',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.poppins(fontSize: 9.5, fontWeight: FontWeight.w600, color: const Color(0xFF155724),
+                style: GoogleFonts.poppins(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF155724),
                 ),
               ),
             ),
@@ -2232,7 +2679,10 @@ class _TicketPageState extends State<TicketPage> {
       ),
       child: Text(
         'Selesai',
-        style: GoogleFonts.poppins(fontSize: 9.5, fontWeight: FontWeight.w600, color: const Color(0xFF383D41),
+        style: GoogleFonts.poppins(
+          fontSize: 9.5,
+          fontWeight: FontWeight.w600,
+          color: const Color(0xFF383D41),
         ),
       ),
     );
@@ -2263,7 +2713,10 @@ class _TicketPageState extends State<TicketPage> {
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.poppins(fontSize: 8.5, fontWeight: FontWeight.w600, color: _ink,
+              style: GoogleFonts.poppins(
+                fontSize: 8.5,
+                fontWeight: FontWeight.w600,
+                color: _ink,
               ),
             ),
           ],

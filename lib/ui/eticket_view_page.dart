@@ -1,23 +1,22 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../models/ticket_order.dart';
 
-/// Halaman E-Tiket Digital (Boarding Pass) sesuai Gambar 1
-/// QR hanya dirender dari token tiket yang ditandatangani backend.
+/// Halaman E-Tiket Digital (Boarding Pass).
+/// QR hanya dirender dari `qr_token` resmi backend memakai encoder standar
+/// (qr_flutter) dan disembunyikan bila token kosong atau status belum `booked`.
 class ETicketViewPage extends StatelessWidget {
-  const ETicketViewPage({
-    super.key,
-    required this.ticket});
+  const ETicketViewPage({super.key, required this.ticket});
 
   final TicketOrder ticket;
 
   static const Color _gold = Color(0xFFECC485);
   static const Color _ink = Color(0xFF1F1F1F);
   static const Color _bg = Color(0xFFFFF8EC);
+  static const Key qrKey = ValueKey('official-eticket-qr');
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +41,8 @@ class ETicketViewPage extends StatelessWidget {
                   errorBuilder: (context, error, stackTrace) => Image.asset(
                     'assets/images/Background.png',
                     fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => Container(color: const Color(0xFF1F1B16)),
+                    errorBuilder: (context, error, stackTrace) =>
+                        Container(color: const Color(0xFF1F1B16)),
                   ),
                 ),
                 Container(
@@ -70,7 +70,9 @@ class ETicketViewPage extends StatelessWidget {
               children: [
                 // Header Navigasi
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 12,
                   ),
                   child: Row(
                     children: [
@@ -91,7 +93,10 @@ class ETicketViewPage extends StatelessWidget {
                               ),
                             ],
                           ),
-                          child: const Icon(Icons.arrow_back, color: _ink, size: 20,
+                          child: const Icon(
+                            Icons.arrow_back,
+                            color: _ink,
+                            size: 20,
                           ),
                         ),
                       ),
@@ -108,7 +113,7 @@ class ETicketViewPage extends StatelessWidget {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 40), // spacer penyeimbang
+                      const SizedBox(width: 40),
                     ],
                   ),
                 ),
@@ -117,134 +122,8 @@ class ETicketViewPage extends StatelessWidget {
                 Expanded(
                   child: SingleChildScrollView(
                     physics: const BouncingScrollPhysics(),
-                    padding: EdgeInsets.fromLTRB(20, 8, 20, bottomInset + 100),
-                    child: Column(
-                      children: [
-                        _buildTicketCard(context)]),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // Floating Action Buttons di Bawah
-          Positioned(
-            left: 20,
-            right: 20,
-            bottom: bottomInset > 0 ? bottomInset + 8 : 20,
-            child: Row(
-              children: [
-                // Tombol Bagikan
-                Expanded(
-                  child: Container(
-                    height: 52,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.06),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: () {
-                          Clipboard.setData(
-                            ClipboardData(
-                              text: 'E-Tiket Doa Ibu: ${ticket.packageName} (${ticket.bookingCode}) - Kursi ${ticket.seatNumber}',
-                            ),
-                          );
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Tautan E-Tiket berhasil disalin!', style: GoogleFonts.poppins(fontSize: 13),
-                              ),
-                              backgroundColor: const Color(0xFF2E7D32),
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        },
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.share_outlined, color: _ink, size: 18,
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                'Bagikan',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.poppins(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13,
-                                  color: _ink,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 14),
-
-                // Tombol Unduh E-Tiket
-                Expanded(
-                  child: Container(
-                    height: 52,
-                    decoration: BoxDecoration(
-                      color: _gold,
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: [
-                        BoxShadow(
-                          color: _gold.withValues(alpha: 0.35),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('E-Tiket ${ticket.bookingCode} berhasil diunduh.', style: GoogleFonts.poppins(fontSize: 13),
-                              ),
-                              backgroundColor: const Color(0xFF2E7D32),
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        },
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.file_download_outlined, color: _ink, size: 18,
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                'Unduh E-Tiket',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.poppins(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13,
-                                  color: _ink,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                    padding: EdgeInsets.fromLTRB(20, 8, 20, bottomInset + 28),
+                    child: Column(children: [_buildTicketCard(context)]),
                   ),
                 ),
               ],
@@ -256,6 +135,22 @@ class ETicketViewPage extends StatelessWidget {
   }
 
   Widget _buildTicketCard(BuildContext context) {
+    final statusColor = ticket.isBooked
+        ? const Color(0xFF2E7D32)
+        : (ticket.isCancelled
+              ? const Color(0xFFB71C1C)
+              : const Color(0xFF856404));
+    final statusBg = ticket.isBooked
+        ? const Color(0xFFE8F5E9)
+        : (ticket.isCancelled
+              ? const Color(0xFFFEE2E2)
+              : const Color(0xFFFFF3CD));
+    final statusIcon = ticket.isBooked
+        ? Icons.check_circle_rounded
+        : (ticket.isCancelled
+              ? Icons.cancel_rounded
+              : Icons.access_time_rounded);
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -276,37 +171,45 @@ class ETicketViewPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Maskapai & Badge Status
+                // Maskapai & Badge Status (dari server)
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      ticket.airlines.isNotEmpty ? ticket.airlines.join(', ') : ticket.airline,
-                      style: GoogleFonts.poppins(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        color: const Color(0xFFD32F2F),
+                    Expanded(
+                      child: Text(
+                        ticket.airlines.isNotEmpty
+                            ? ticket.airlines.join(', ')
+                            : ticket.airline,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.poppins(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: const Color(0xFFD32F2F),
+                        ),
                       ),
                     ),
+                    const SizedBox(width: 8),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFE8F5E9),
+                        color: statusBg,
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.check_circle_rounded, size: 14, color: Color(0xFF2E7D32),
-                          ),
+                          Icon(statusIcon, size: 14, color: statusColor),
                           const SizedBox(width: 4),
                           Text(
-                            'Dikonfirmasi',
+                            ticket.statusLabel,
                             style: GoogleFonts.poppins(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
-                              color: const Color(0xFF2E7D32),
+                              color: statusColor,
                             ),
                           ),
                         ],
@@ -324,52 +227,34 @@ class ETicketViewPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 22),
 
-                // Visual Rute Penerbangan
+                // Ringkasan Jadwal dari server
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Asal
                     Expanded(
                       flex: 3,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            ticket.originCode,
+                            'Keberangkatan',
                             style: GoogleFonts.poppins(
-                              fontSize: 24,
-                              fontWeight: FontWeight.w800,
-                              color: _ink,
+                              fontSize: 10,
+                              color: Colors.grey.shade500,
                             ),
                           ),
+                          const SizedBox(height: 2),
                           Text(
-                            ticket.originCity,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.poppins(fontSize: 11, color: Colors.grey.shade600,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '15:45',
+                            ticket.departureSchedule,
                             style: GoogleFonts.poppins(
-                              fontSize: 15,
+                              fontSize: 14,
                               fontWeight: FontWeight.w700,
                               color: _ink,
-                            ),
-                          ),
-                          Text(
-                            'Kam, 15 Jan 2026',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.poppins(fontSize: 10, color: Colors.grey.shade500,
                             ),
                           ),
                         ],
                       ),
                     ),
-
-                    // Garis & Ikon Pesawat di Tengah
                     Expanded(
                       flex: 4,
                       child: Padding(
@@ -379,7 +264,9 @@ class ETicketViewPage extends StatelessWidget {
                             Stack(
                               alignment: Alignment.center,
                               children: [
-                                Divider(color: Colors.grey.shade300, thickness: 1.2,
+                                Divider(
+                                  color: Colors.grey.shade300,
+                                  thickness: 1.2,
                                 ),
                                 Container(
                                   padding: const EdgeInsets.all(5),
@@ -411,42 +298,26 @@ class ETicketViewPage extends StatelessWidget {
                         ),
                       ),
                     ),
-
-                    // Tujuan
                     Expanded(
                       flex: 3,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           Text(
-                            ticket.destinationCode,
+                            'Kepulangan',
                             style: GoogleFonts.poppins(
-                              fontSize: 24,
-                              fontWeight: FontWeight.w800,
-                              color: _ink,
+                              fontSize: 10,
+                              color: Colors.grey.shade500,
                             ),
                           ),
+                          const SizedBox(height: 2),
                           Text(
-                            ticket.destinationCity,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.poppins(fontSize: 11, color: Colors.grey.shade600,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '07:30',
+                            ticket.returnDateFormatted,
+                            textAlign: TextAlign.right,
                             style: GoogleFonts.poppins(
-                              fontSize: 15,
+                              fontSize: 14,
                               fontWeight: FontWeight.w700,
                               color: _ink,
-                            ),
-                          ),
-                          Text(
-                            'Jum, 16 Jan 2026',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.poppins(fontSize: 10, color: Colors.grey.shade500,
                             ),
                           ),
                         ],
@@ -460,31 +331,28 @@ class ETicketViewPage extends StatelessWidget {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Kolom Kiri
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _buildFieldItem('Penumpang', ticket.passengerName),
                           const SizedBox(height: 14),
-                          _buildFieldItem('Penerbangan', ticket.flightCodePair),
+                          _buildFieldItem('Penerbangan', ticket.flightCode),
                           const SizedBox(height: 14),
                           _buildFieldItem('Kursi', ticket.seatNumber),
                         ],
                       ),
                     ),
                     const SizedBox(width: 16),
-
-                    // Kolom Kanan
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _buildFieldItem('Kode Booking', ticket.bookingCode),
                           const SizedBox(height: 14),
-                          _buildFieldItem('Kelas', ticket.cabinClass),
+                          _buildFieldItem('Paket', ticket.packageName),
                           const SizedBox(height: 14),
-                          _buildFieldItem('Bagasi', ticket.baggageWeight),
+                          _buildFieldItem('Bagasi', ticket.baggageAllowance),
                         ],
                       ),
                     ),
@@ -497,49 +365,54 @@ class ETicketViewPage extends StatelessWidget {
           // PEMISAH DENGAN NOTCH BULAT DI KIRI & KANAN
           _buildNotchDivider(),
 
-          // BAGIAN BAWAH TIKET (QR Code)
+          // BAGIAN BAWAH TIKET (QR resmi)
           Padding(
             padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
             child: Column(
               children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.grey.shade200, width: 1.5),
-                  ),
-                  child: SizedBox(
-                    width: 190,
-                    height: 190,
-                    child: ticket.qrToken == null
-                        ? const Center(
-                            child: Padding(
-                              padding: EdgeInsets.all(16),
-                              child: Text(
-                                'QR resmi belum diterbitkan untuk pesanan ini.',
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                          )
-                        : QrImageView(
-                            data: ticket.qrToken!,
-                            version: QrVersions.auto,
-                            errorCorrectionLevel: QrErrorCorrectLevel.M,
+                if (ticket.hasOfficialQr) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: Colors.grey.shade200,
+                        width: 1.5,
+                      ),
+                    ),
+                    child: SizedBox(
+                      width: 190,
+                      height: 190,
+                      child: QrImageView(
+                        key: qrKey,
+                        data: ticket.qrToken!,
+                        version: QrVersions.auto,
+                        errorCorrectionLevel: QrErrorCorrectLevel.M,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  ticket.qrToken == null
-                      ? 'E-tiket tersedia setelah pesanan dikonfirmasi'
-                      : 'Tunjukkan QR resmi ini saat check-in',
-                  style: GoogleFonts.poppins(
-                    fontSize: 12,
-                    color: Colors.grey.shade600,
+                  const SizedBox(height: 16),
+                  Text(
+                    'Tunjukkan QR resmi ini saat check-in',
+                    style: GoogleFonts.poppins(
+                      fontSize: 12,
+                      color: Colors.grey.shade600,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 4),
+                ] else ...[
+                  Text(
+                    ticket.isBooked
+                        ? 'QR resmi belum diterbitkan untuk pesanan ini.'
+                        : 'QR check-in belum tersedia karena pemesanan belum dikonfirmasi.',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.poppins(
+                      fontSize: 12,
+                      color: Colors.grey.shade600,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
                 Text(
                   ticket.ticketNumber.isEmpty
                       ? 'Nomor tiket belum diterbitkan'
@@ -564,13 +437,13 @@ class ETicketViewPage extends StatelessWidget {
       children: [
         Text(
           label,
-          style: GoogleFonts.poppins(
-            fontSize: 11,
-            color: Colors.grey.shade500),
+          style: GoogleFonts.poppins(fontSize: 11, color: Colors.grey.shade500),
         ),
         const SizedBox(height: 2),
         Text(
           value,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
           style: GoogleFonts.poppins(
             fontSize: 13.5,
             fontWeight: FontWeight.w700,
@@ -587,12 +460,11 @@ class ETicketViewPage extends StatelessWidget {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // Garis Putus-putus
           LayoutBuilder(
             builder: (context, constraints) {
               const dashWidth = 6.0;
               const dashSpace = 4.0;
-              final width = constraints.maxWidth - 40; // menyisakan jarak notch
+              final width = constraints.maxWidth - 40;
               final count = (width / (dashWidth + dashSpace)).floor();
               return Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -601,7 +473,8 @@ class ETicketViewPage extends StatelessWidget {
                   (_) => Container(
                     width: dashWidth,
                     height: 1.5,
-                    margin: const EdgeInsets.symmetric(horizontal: dashSpace / 2,
+                    margin: const EdgeInsets.symmetric(
+                      horizontal: dashSpace / 2,
                     ),
                     color: Colors.grey.shade300,
                   ),
@@ -609,7 +482,6 @@ class ETicketViewPage extends StatelessWidget {
               );
             },
           ),
-          // Notch Kiri (lingkaran yang memotong kartu menyatu dengan background)
           Positioned(
             left: -14,
             child: Container(
@@ -621,7 +493,6 @@ class ETicketViewPage extends StatelessWidget {
               ),
             ),
           ),
-          // Notch Kanan
           Positioned(
             right: -14,
             child: Container(

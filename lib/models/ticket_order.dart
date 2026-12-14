@@ -1,7 +1,21 @@
 import 'models.dart';
 
+/// Format nominal rupiah tanpa desimal, dengan pemisah ribuan titik.
+String formatRupiah(num? amount) {
+  if (amount == null) return 'Belum tersedia';
+  final rounded = amount.round();
+  final digits = rounded.abs().toString();
+  final buffer = StringBuffer();
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) buffer.write('.');
+    buffer.write(digits[i]);
+  }
+  return '${rounded < 0 ? '-' : ''}Rp $buffer';
+}
+
 /// Model data untuk pesanan tiket jemaah.
-/// Selaras dengan skema database backend Laravel: status 'new', 'booked', 'completed', 'cancelled'.
+/// Sumber kebenaran adalah respons server (`GET /me/bookings`, `GET /bookings/{id}/ticket`).
+/// Tidak ada status transaksi lokal atau data contoh di model ini.
 class TicketOrder {
   TicketOrder({
     required this.id,
@@ -19,22 +33,26 @@ class TicketOrder {
     required this.flightDuration,
     required this.passengerName,
     this.passengerType = 'Dewasa',
-    this.cabinBaggage = 'Kabin 7 kg',
-    this.checkedBaggage = 'Bagasi 20 kg',
-    this.seatInfo = 'Kursi ... Disesuaikan',
+    this.cabinBaggage = 'Belum tersedia',
+    this.checkedBaggage = 'Belum tersedia',
+    this.seatInfo = 'Belum tersedia',
     required this.imageUrl,
     this.hotels = const [],
     this.hotelsConfirmed,
     this.airlinesConfirmed,
     this.accommodationUpdatedAt,
     this.backendBookingId,
-    this.canCancel = true,
+    this.canCancel = false,
     this.backendStatusLabel,
     this.statusGroup,
     this.paymentStatus,
     this.paymentStatusLabel,
+    this.pricePerPerson,
+    this.totalPrice,
     this.amountDue,
     this.paidAmount,
+    this.paidAt,
+    this.openOnlinePayment,
     this.participantCount,
     this.roomTypeValue,
     this.returnDate,
@@ -43,18 +61,16 @@ class TicketOrder {
     this.tourLeaderNameValue,
     this.serverTicketNumber,
     this.qrToken,
+    this.transitInfoValue,
     DateTime? createdAt,
-  }) : createdAt = createdAt ?? DateTime.now();
+  }) : createdAt = createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
 
   final String id;
   final String route;
   final String packageName;
 
-  /// Status mengikuti backend:
-  /// - 'new' -> Menunggu Pembayaran
-  /// - 'booked' / 'confirmed' -> Dikonfirmasi
-  /// - 'completed' -> Selesai
-  /// - 'cancelled' -> Dibatalkan
+  /// Status langsung dari backend Laravel:
+  /// `new`, `contacted`, `followed_up`, `booked`, `cancelled`.
   final String status;
 
   final String airline;
@@ -78,13 +94,32 @@ class TicketOrder {
   final bool? airlinesConfirmed;
   final String? accommodationUpdatedAt;
   final int? backendBookingId;
+
+  /// Hanya true bila server mengizinkan pembatalan jemaah (`can_cancel`).
   final bool canCancel;
   final String? backendStatusLabel;
   final String? statusGroup;
   final String? paymentStatus;
   final String? paymentStatusLabel;
+
+  /// `billing.price_per_person` dari server.
+  final double? pricePerPerson;
+
+  /// `billing.total_price` dari server.
+  final double? totalPrice;
+
+  /// `billing.remaining_amount` dari server (sisa tagihan).
   final double? amountDue;
+
+  /// `billing.paid_amount` dari server (jumlah terverifikasi).
   final double? paidAmount;
+
+  /// `paid_at` dari server, null bila belum ada pembayaran terverifikasi.
+  final String? paidAt;
+
+  /// `billing.open_online_payment` dari server; null bila tidak ada tagihan online berjalan.
+  final Map<String, dynamic>? openOnlinePayment;
+
   final int? participantCount;
   final String? roomTypeValue;
   final String? returnDate;
@@ -92,67 +127,87 @@ class TicketOrder {
   final String? whatsappGroupUrlValue;
   final String? tourLeaderNameValue;
   final String? serverTicketNumber;
+
+  /// `ticket.qr_token` resmi dari server; null bila belum dikonfirmasi.
   final String? qrToken;
+  final String? transitInfoValue;
   final DateTime createdAt;
 
+  bool get hasOpenOnlinePayment => openOnlinePayment != null;
+
+  /// Aturan UI: batalkan hanya jika `can_cancel == true` dan tidak ada
+  /// pembayaran online yang masih berjalan.
+  bool get canCancelNow => canCancel && !hasOpenOnlinePayment && !isCancelled;
+
+  bool get isBooked => status == 'booked';
+  bool get isCancelled => status == 'cancelled' || statusGroup == 'cancelled';
+  bool get isCompleted => statusGroup == 'completed';
+
+  /// QR check-in hanya untuk pemesanan berstatus `booked` dengan token resmi.
+  bool get hasOfficialQr =>
+      isBooked && qrToken != null && qrToken!.trim().isNotEmpty;
+
   bool get isPendingPayment =>
-      paymentStatus == 'unpaid' ||
-      paymentStatus == 'waiting_verification' ||
-      status == 'new' || status == 'pending';
-  bool get isConfirmed => status == 'booked' || status == 'confirmed' || status == 'paid';
-  bool get isCompleted => status == 'completed';
-  bool get isCancelled => status == 'cancelled';
+      !isCancelled &&
+      (paymentStatus == 'unpaid' ||
+          paymentStatus == 'waiting_verification' ||
+          status == 'new' ||
+          status == 'contacted' ||
+          status == 'followed_up');
+  bool get isConfirmed => isBooked;
 
   String get statusLabel {
     if (backendStatusLabel != null && backendStatusLabel!.isNotEmpty) {
       return backendStatusLabel!;
     }
-    if (status == 'paid' || status == 'confirmed') return 'Sudah Dibayar';
-    if (status == 'booked') return 'Dikonfirmasi';
-    if (isPendingPayment) return 'Menunggu Pembayaran';
-    if (isCompleted) return 'Selesai';
-    if (isCancelled) return 'Dibatalkan';
-    return status;
+    switch (status) {
+      case 'new':
+        return 'Menunggu konfirmasi admin';
+      case 'contacted':
+        return 'Sudah dihubungi admin';
+      case 'followed_up':
+        return 'Sedang ditindaklanjuti';
+      case 'booked':
+        return 'Terkonfirmasi';
+      case 'cancelled':
+        return 'Dibatalkan';
+      default:
+        return status.isEmpty ? 'Status belum tersedia' : status;
+    }
   }
 
-  /// Helper untuk tampilan E-Tiket & Detail Order presisi sesuai Figma
-  String get bookingCode => id.startsWith('TDI-') ? id : 'TDI-$id';
+  /// Kode booking resmi dari server (tanpa menambah awalan buatan).
+  String get bookingCode => id;
   String get ticketNumber => serverTicketNumber ?? '';
 
-  String get originCode => 'CGK';
-  String get originCity => 'Jakarta';
+  String get transitInfo =>
+      (transitInfoValue != null && transitInfoValue!.trim().isNotEmpty)
+      ? transitInfoValue!.trim()
+      : 'Belum tersedia';
 
-  String get destinationCode {
-    if (route.toLowerCase().contains('tokyo') || packageName.toLowerCase().contains('japan') || packageName.toLowerCase().contains('jepang')) {
-      return 'NRT';
-    }
-    return 'JED';
-  }
+  String get routeDescription =>
+      flightRoute.trim().isNotEmpty && flightRoute.trim() != '-'
+      ? flightRoute.trim()
+      : 'Belum tersedia';
 
-  String get destinationCity {
-    if (route.toLowerCase().contains('tokyo') || packageName.toLowerCase().contains('japan') || packageName.toLowerCase().contains('jepang')) {
-      return 'Tokyo Narita';
-    }
-    return 'Jeddah';
-  }
+  String get flightCode =>
+      flightNumber.trim().isEmpty ? 'Belum tersedia' : flightNumber.trim();
+  String get flightCodePair => flightCode;
+  String get seatNumber =>
+      seatInfo.trim().isEmpty ? 'Belum tersedia' : seatInfo.trim();
 
-  String get transitInfo {
-    if (airline.toLowerCase().contains('saudia')) return 'Penerbangan Langsung';
-    return '1x transit · Dubai (DXB)';
-  }
-
-  String get flightCodePair => flightNumber.contains('·') ? flightNumber : 'EK 357 · EK 318';
-  String get cabinClass => 'Ekonomi';
-  String get seatNumber => seatInfo.contains('Disesuaikan') ? '32A' : seatInfo;
-  String get baggageWeight => checkedBaggage.contains('Bagasi') ? checkedBaggage.replaceAll('Bagasi ', '') : '30 kg';
+  String get baggageAllowance =>
+      checkedBaggage.trim().isEmpty ? 'Belum tersedia' : checkedBaggage.trim();
+  String get baggageWeight => baggageAllowance;
 
   String get whatsappGroupUrl => whatsappGroupUrlValue ?? '';
   String get tourLeaderName => tourLeaderNameValue ?? 'Belum tersedia';
   String get tourLeaderRole => 'Tour Leader';
   String get paymentMethod => paymentMethodName ?? 'Belum tersedia';
-  String get totalPaidFormatted => paidAmount == null
-      ? 'Belum tersedia'
-      : 'Rp ${paidAmount!.toStringAsFixed(0)}';
+  String get totalPaidFormatted => formatRupiah(paidAmount);
+  String get totalPriceFormatted => formatRupiah(totalPrice);
+  String get pricePerPersonFormatted => formatRupiah(pricePerPerson);
+  String get remainingFormatted => formatRupiah(amountDue);
   String get roomType => roomTypeValue ?? 'Belum tersedia';
   String get returnDateFormatted => returnDate ?? 'Belum tersedia';
 
@@ -186,8 +241,13 @@ class TicketOrder {
     String? statusGroup,
     String? paymentStatus,
     String? paymentStatusLabel,
+    double? pricePerPerson,
+    double? totalPrice,
     double? amountDue,
     double? paidAmount,
+    String? paidAt,
+    Map<String, dynamic>? openOnlinePayment,
+    bool clearOpenOnlinePayment = false,
     int? participantCount,
     String? roomTypeValue,
     String? returnDate,
@@ -196,6 +256,8 @@ class TicketOrder {
     String? tourLeaderNameValue,
     String? serverTicketNumber,
     String? qrToken,
+    bool clearQrToken = false,
+    String? transitInfoValue,
     DateTime? createdAt,
   }) {
     return TicketOrder(
@@ -221,15 +283,22 @@ class TicketOrder {
       hotels: hotels ?? this.hotels,
       hotelsConfirmed: hotelsConfirmed ?? this.hotelsConfirmed,
       airlinesConfirmed: airlinesConfirmed ?? this.airlinesConfirmed,
-      accommodationUpdatedAt: accommodationUpdatedAt ?? this.accommodationUpdatedAt,
+      accommodationUpdatedAt:
+          accommodationUpdatedAt ?? this.accommodationUpdatedAt,
       backendBookingId: backendBookingId ?? this.backendBookingId,
       canCancel: canCancel ?? this.canCancel,
       backendStatusLabel: backendStatusLabel ?? this.backendStatusLabel,
       statusGroup: statusGroup ?? this.statusGroup,
       paymentStatus: paymentStatus ?? this.paymentStatus,
       paymentStatusLabel: paymentStatusLabel ?? this.paymentStatusLabel,
+      pricePerPerson: pricePerPerson ?? this.pricePerPerson,
+      totalPrice: totalPrice ?? this.totalPrice,
       amountDue: amountDue ?? this.amountDue,
       paidAmount: paidAmount ?? this.paidAmount,
+      paidAt: paidAt ?? this.paidAt,
+      openOnlinePayment: clearOpenOnlinePayment
+          ? null
+          : (openOnlinePayment ?? this.openOnlinePayment),
       participantCount: participantCount ?? this.participantCount,
       roomTypeValue: roomTypeValue ?? this.roomTypeValue,
       returnDate: returnDate ?? this.returnDate,
@@ -238,43 +307,49 @@ class TicketOrder {
           whatsappGroupUrlValue ?? this.whatsappGroupUrlValue,
       tourLeaderNameValue: tourLeaderNameValue ?? this.tourLeaderNameValue,
       serverTicketNumber: serverTicketNumber ?? this.serverTicketNumber,
-      qrToken: qrToken ?? this.qrToken,
+      qrToken: clearQrToken ? null : (qrToken ?? this.qrToken),
+      transitInfoValue: transitInfoValue ?? this.transitInfoValue,
       createdAt: createdAt ?? this.createdAt,
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'route': route,
-        'package_name': packageName,
-        'status': status,
-        'airline': airline,
-        if (airlines.isNotEmpty) 'airlines': airlines,
-        'flight_number': flightNumber,
-        'departure_schedule': departureSchedule,
-        'flight_route': flightRoute,
-        'departure_airport': departureAirport,
-        'arrival_airport': arrivalAirport,
-        'arrival_schedule': arrivalSchedule,
-        'flight_duration': flightDuration,
-        'passenger_name': passengerName,
-        'passenger_type': passengerType,
-        'cabin_baggage': cabinBaggage,
-        'checked_baggage': checkedBaggage,
-        'seat_info': seatInfo,
-        'image_url': imageUrl,
-        if (hotels.isNotEmpty) 'hotels': hotels.map((h) => h.toJson()).toList(),
-        if (hotelsConfirmed != null) 'hotels_confirmed': hotelsConfirmed,
-        if (airlinesConfirmed != null) 'airlines_confirmed': airlinesConfirmed,
-        if (accommodationUpdatedAt != null) 'accommodation_updated_at': accommodationUpdatedAt,
+    'id': id,
+    'route': route,
+    'package_name': packageName,
+    'status': status,
+    'airline': airline,
+    if (airlines.isNotEmpty) 'airlines': airlines,
+    'flight_number': flightNumber,
+    'departure_schedule': departureSchedule,
+    'flight_route': flightRoute,
+    'departure_airport': departureAirport,
+    'arrival_airport': arrivalAirport,
+    'arrival_schedule': arrivalSchedule,
+    'flight_duration': flightDuration,
+    'passenger_name': passengerName,
+    'passenger_type': passengerType,
+    'cabin_baggage': cabinBaggage,
+    'checked_baggage': checkedBaggage,
+    'seat_info': seatInfo,
+    'image_url': imageUrl,
+    if (hotels.isNotEmpty) 'hotels': hotels.map((h) => h.toJson()).toList(),
+    if (hotelsConfirmed != null) 'hotels_confirmed': hotelsConfirmed,
+    if (airlinesConfirmed != null) 'airlines_confirmed': airlinesConfirmed,
+    if (accommodationUpdatedAt != null)
+      'accommodation_updated_at': accommodationUpdatedAt,
     if (backendBookingId != null) 'backend_booking_id': backendBookingId,
     'can_cancel': canCancel,
     if (backendStatusLabel != null) 'backend_status_label': backendStatusLabel,
     if (statusGroup != null) 'status_group': statusGroup,
     if (paymentStatus != null) 'payment_status': paymentStatus,
     if (paymentStatusLabel != null) 'payment_status_label': paymentStatusLabel,
+    if (pricePerPerson != null) 'price_per_person': pricePerPerson,
+    if (totalPrice != null) 'total_price': totalPrice,
     if (amountDue != null) 'amount_due': amountDue,
     if (paidAmount != null) 'paid_amount': paidAmount,
+    if (paidAt != null) 'paid_at': paidAt,
+    if (openOnlinePayment != null) 'open_online_payment': openOnlinePayment,
     if (participantCount != null) 'participant_count': participantCount,
     if (roomTypeValue != null) 'room_type_value': roomTypeValue,
     if (returnDate != null) 'return_date': returnDate,
@@ -284,38 +359,46 @@ class TicketOrder {
     if (tourLeaderNameValue != null) 'tour_leader_name': tourLeaderNameValue,
     if (serverTicketNumber != null) 'server_ticket_number': serverTicketNumber,
     if (qrToken != null) 'qr_token': qrToken,
-        'created_at': createdAt.toIso8601String(),
-      };
+    if (transitInfoValue != null) 'transit_info': transitInfoValue,
+    'created_at': createdAt.toIso8601String(),
+  };
 
   factory TicketOrder.fromJson(Map<String, dynamic> json) {
-    final rawAirlines = (json['airlines'] as List?)?.map((e) => '$e').toList() ?? const <String>[];
+    final rawAirlines =
+        (json['airlines'] as List?)?.map((e) => '$e').toList() ??
+        const <String>[];
     final singleAirline = json['airline'] as String?;
-    final resolvedAirline = singleAirline ?? (rawAirlines.isNotEmpty ? rawAirlines.first : 'Emirates');
+    final resolvedAirline =
+        singleAirline ?? (rawAirlines.isNotEmpty ? rawAirlines.first : '');
     final List<String> effectiveAirlines = rawAirlines.isNotEmpty
         ? rawAirlines
-        : (singleAirline != null && singleAirline.isNotEmpty ? [singleAirline] : const <String>[]);
+        : (singleAirline != null && singleAirline.isNotEmpty
+              ? [singleAirline]
+              : const <String>[]);
+    final rawOpenPayment = json['open_online_payment'];
 
     return TicketOrder(
       id: json['id'] as String,
-      route: json['route'] as String? ?? 'Jakarta - Jeddah',
-      packageName: json['package_name'] as String? ?? 'Paket Wisata',
-      status: json['status'] as String? ?? 'new',
+      route: json['route'] as String? ?? '-',
+      packageName: json['package_name'] as String? ?? '-',
+      status: json['status'] as String? ?? '',
       airline: resolvedAirline,
       airlines: effectiveAirlines,
-      flightNumber: json['flight_number'] as String? ?? 'EM 123',
-      departureSchedule: json['departure_schedule'] as String? ?? '',
-      flightRoute: json['flight_route'] as String? ?? '',
-      departureAirport: json['departure_airport'] as String? ?? '',
-      arrivalAirport: json['arrival_airport'] as String? ?? '',
-      arrivalSchedule: json['arrival_schedule'] as String? ?? '',
-      flightDuration: json['flight_duration'] as String? ?? 'Langsung',
-      passengerName: json['passenger_name'] as String? ?? 'Jemaah',
+      flightNumber: json['flight_number'] as String? ?? '',
+      departureSchedule: json['departure_schedule'] as String? ?? '-',
+      flightRoute: json['flight_route'] as String? ?? '-',
+      departureAirport: json['departure_airport'] as String? ?? '-',
+      arrivalAirport: json['arrival_airport'] as String? ?? '-',
+      arrivalSchedule: json['arrival_schedule'] as String? ?? '-',
+      flightDuration: json['flight_duration'] as String? ?? '-',
+      passengerName: json['passenger_name'] as String? ?? '-',
       passengerType: json['passenger_type'] as String? ?? 'Dewasa',
-      cabinBaggage: json['cabin_baggage'] as String? ?? 'Kabin 7 kg',
-      checkedBaggage: json['checked_baggage'] as String? ?? 'Bagasi 20 kg',
-      seatInfo: json['seat_info'] as String? ?? 'Kursi ... Disesuaikan',
+      cabinBaggage: json['cabin_baggage'] as String? ?? 'Belum tersedia',
+      checkedBaggage: json['checked_baggage'] as String? ?? 'Belum tersedia',
+      seatInfo: json['seat_info'] as String? ?? 'Belum tersedia',
       imageUrl: json['image_url'] as String? ?? '',
-      hotels: (json['hotels'] as List?)
+      hotels:
+          (json['hotels'] as List?)
               ?.whereType<Map<String, dynamic>>()
               .map(OutlineItem.fromJson)
               .toList() ??
@@ -324,13 +407,19 @@ class TicketOrder {
       airlinesConfirmed: json['airlines_confirmed'] as bool?,
       accommodationUpdatedAt: json['accommodation_updated_at'] as String?,
       backendBookingId: (json['backend_booking_id'] as num?)?.toInt(),
-      canCancel: json['can_cancel'] as bool? ?? true,
+      canCancel: json['can_cancel'] as bool? ?? false,
       backendStatusLabel: json['backend_status_label'] as String?,
       statusGroup: json['status_group'] as String?,
       paymentStatus: json['payment_status'] as String?,
       paymentStatusLabel: json['payment_status_label'] as String?,
+      pricePerPerson: (json['price_per_person'] as num?)?.toDouble(),
+      totalPrice: (json['total_price'] as num?)?.toDouble(),
       amountDue: (json['amount_due'] as num?)?.toDouble(),
       paidAmount: (json['paid_amount'] as num?)?.toDouble(),
+      paidAt: json['paid_at'] as String?,
+      openOnlinePayment: rawOpenPayment is Map
+          ? rawOpenPayment.cast<String, dynamic>()
+          : null,
       participantCount: (json['participant_count'] as num?)?.toInt(),
       roomTypeValue: json['room_type_value'] as String?,
       returnDate: json['return_date'] as String?,
@@ -339,7 +428,10 @@ class TicketOrder {
       tourLeaderNameValue: json['tour_leader_name'] as String?,
       serverTicketNumber: json['server_ticket_number'] as String?,
       qrToken: json['qr_token'] as String?,
-      createdAt: json['created_at'] != null ? DateTime.tryParse(json['created_at'] as String) : null,
+      transitInfoValue: json['transit_info'] as String?,
+      createdAt: json['created_at'] != null
+          ? DateTime.tryParse(json['created_at'] as String)
+          : null,
     );
   }
 }

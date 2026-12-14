@@ -201,6 +201,8 @@ class TravelPackage {
     this.features = const [],
     this.inclusions = const [],
     this.exclusions = const [],
+    this.shareUrl,
+    this.shareText,
   });
 
   factory TravelPackage.fromJson(Map<String, dynamic> json) => TravelPackage(
@@ -258,6 +260,8 @@ class TravelPackage {
         (json['inclusions'] as List?)?.map((e) => '$e').toList() ?? const [],
     exclusions:
         (json['exclusions'] as List?)?.map((e) => '$e').toList() ?? const [],
+    shareUrl: json['share_url'] as String?,
+    shareText: json['share_text'] as String?,
   );
 
   final int id;
@@ -288,6 +292,10 @@ class TravelPackage {
   final List<PackageFeatureItem> features;
   final List<String> inclusions;
   final List<String> exclusions;
+
+  /// Tautan & teks berbagi resmi dari backend (`share_url`, `share_text`).
+  final String? shareUrl;
+  final String? shareText;
 }
 
 class Testimonial {
