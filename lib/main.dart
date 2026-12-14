@@ -444,16 +444,24 @@ class _PackageListPageState extends State<PackageListPage> {
     _fetchPackages();
   }
 
+  String? _resolveCategorySlug(String? cat) {
+    if (cat == null || cat == 'Semua') return null;
+    final lower = cat.toLowerCase();
+    if (lower.contains('umrah') || lower.contains('haji')) return 'paket-umrah';
+    if (lower.contains('domestik')) return 'wisata-domestik';
+    if (lower.contains('internasional') || lower.contains('halal')) return 'wisata-internasional';
+    return lower;
+  }
+
   void _fetchPackages() {
     _future = _loadPackages();
   }
 
   Future<Paginated<TravelPackage>> _loadPackages() async {
     final query = _searchController.text.trim();
-    return widget.api.packages(
+    return widget.api.fetchAllPackages(
       search: query.isEmpty ? null : query,
       category: await _categorySlug(),
-      perPage: 50,
     );
   }
 
@@ -468,7 +476,7 @@ class _PackageListPageState extends State<PackageListPage> {
         categories = await widget.api.categories();
         _categories = categories;
       } catch (_) {
-        return null;
+        return _resolveCategorySlug(label);
       }
     }
 
@@ -477,7 +485,7 @@ class _PackageListPageState extends State<PackageListPage> {
       final name = category.name.toLowerCase();
       if (name.contains(needle) || needle.contains(name)) return category.slug;
     }
-    return null;
+    return _resolveCategorySlug(label);
   }
 
   Future<void> _refresh() async {
