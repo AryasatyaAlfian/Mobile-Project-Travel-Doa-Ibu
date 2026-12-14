@@ -6,6 +6,10 @@
 /// hilang.
 library;
 
+import 'dart:convert';
+
+import '../core/api_client.dart';
+
 class BankAccount {
   const BankAccount({
     required this.bank,
@@ -212,6 +216,13 @@ class PaymentInfo {
 
   bool get showBankOrQris => manualPaymentAvailable && (hasBankTransfer || hasQris);
 
+  /// Kedua jalur (online dan manual) tidak tersedia. UI menampilkan tagihan
+  /// beserta cara kembali, bukan tombol yang seolah-olah bisa dipakai.
+  bool get bothPathsUnavailable => !hasOnlinePayment && !showBankOrQris;
+
+  /// Setidaknya satu jalur pembayaran sah tersedia dari konfigurasi server.
+  bool get hasAnyPaymentPath => hasOnlinePayment || showBankOrQris;
+
   /// Menu pembayaran tetap tersedia agar halaman bisa menjelaskan keadaan
   /// "belum tersedia" saat kedua flag false.
   bool get showPaymentEntry => true;
@@ -274,6 +285,9 @@ class OnlinePaymentDetailRow {
   final String value;
 }
 
+/// Status transaksi Midtrans yang dikenal kontrak backend.
+enum OnlinePaymentStatus { pending, paid, failed, cancelled, expired, refunded, unknown }
+
 /// Transaksi Midtrans Snap (`/me/bookings/{id}/online-payments` dan
 /// `/me/online-payments/{order_id}`).
 class OnlinePayment {
@@ -302,6 +316,15 @@ class OnlinePayment {
     final rawDetails = json['payment_details'];
     if (rawDetails is Map) {
       details = Map<String, dynamic>.from(rawDetails);
+    } else if (rawDetails is String && rawDetails.trim().isNotEmpty) {
+      // Sebagian respons lama menyimpan JSON sebagai string; tetap baca
+      // tanpa mengubah nomor VA menjadi angka.
+      try {
+        final decoded = jsonDecode(rawDetails);
+        if (decoded is Map) details = Map<String, dynamic>.from(decoded);
+      } on FormatException {
+        details = null;
+      }
     }
     return OnlinePayment(
       id: (json['id'] as num?)?.toInt(),
@@ -342,16 +365,60 @@ class OnlinePayment {
   final DateTime? paidAt;
   final DateTime? createdAt;
 
-  bool get isPending => status == 'pending';
-  bool get isPaid => status == 'paid';
+  int get amountRupiah => amount.round();
+
+  OnlinePaymentStatus get statusKind => switch (status) {
+        'pending' => OnlinePaymentStatus.pending,
+        'paid' => OnlinePaymentStatus.paid,
+        'failed' => OnlinePaymentStatus.failed,
+        'cancelled' => OnlinePaymentStatus.cancelled,
+        'expired' => OnlinePaymentStatus.expired,
+        'refunded' => OnlinePaymentStatus.refunded,
+        _ => OnlinePaymentStatus.unknown,
+      };
+
+  /// Label dari server (`status_label`) apa adanya; bila kosong pakai label
+  /// aman berdasarkan status yang dikenal / "Status tidak dikenal".
+  String get displayStatusLabel {
+    final fromServer = statusLabel.trim();
+    if (fromServer.isNotEmpty) return fromServer;
+    return switch (statusKind) {
+      OnlinePaymentStatus.pending => 'Menunggu pembayaran',
+      OnlinePaymentStatus.paid => 'Berhasil dibayar',
+      OnlinePaymentStatus.failed => 'Gagal',
+      OnlinePaymentStatus.cancelled => 'Dibatalkan',
+      OnlinePaymentStatus.expired => 'Kedaluwarsa',
+      OnlinePaymentStatus.refunded => 'Dikembalikan',
+      OnlinePaymentStatus.unknown => 'Status tidak dikenal',
+    };
+  }
+
+  bool get isPending => statusKind == OnlinePaymentStatus.pending;
+  bool get isPaid => statusKind == OnlinePaymentStatus.paid;
+  bool get isFailed => statusKind == OnlinePaymentStatus.failed;
+  bool get isCancelled => statusKind == OnlinePaymentStatus.cancelled;
+  bool get isExpired => statusKind == OnlinePaymentStatus.expired;
+  bool get isRefunded => statusKind == OnlinePaymentStatus.refunded;
+  bool get isUnknownStatus => statusKind == OnlinePaymentStatus.unknown;
+
+  /// Status final tidak boleh menampilkan instruksi pembayaran lagi.
+  bool get isFinal =>
+      isPaid || isFailed || isCancelled || isExpired || isRefunded;
+
   bool get isOpen =>
       isPending && (expiresAt == null || expiresAt!.isAfter(DateTime.now()));
 
-  /// Nomor VA / kode bayar dari `payment_details`; string apa adanya.
+  /// Nomor VA / kode bayar dari `payment_details`; string apa adanya sehingga
+  /// nol di depan tidak hilang.
   List<OnlinePaymentDetailRow> get detailRows {
     final details = paymentDetails;
     if (details == null) return const [];
-    String text(dynamic value) => value == null ? '' : '$value'.trim();
+    String text(dynamic value) {
+      if (value == null) return '';
+      final raw = value is String ? value : '$value';
+      return raw.trim();
+    }
+
     final rows = <OnlinePaymentDetailRow>[];
 
     final vaNumbers = details['va_numbers'];
@@ -389,6 +456,27 @@ class OnlinePayment {
     }
     return rows;
   }
+
+  /// Bentuk JSON kembali untuk pemanggil lama yang masih memakai Map.
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'booking_id': bookingId,
+        'order_id': orderId,
+        'purpose': purpose,
+        'amount': amount,
+        'status': status,
+        'status_label': statusLabel,
+        'payment_type': paymentType,
+        'payment_type_label': paymentTypeLabel,
+        'payment_details': paymentDetails,
+        'snap_token': snapToken,
+        'redirect_url': redirectUrl,
+        'client_key': clientKey,
+        'is_production': isProduction,
+        'expires_at': expiresAt?.toIso8601String(),
+        'paid_at': paidAt?.toIso8601String(),
+        'created_at': createdAt?.toIso8601String(),
+      };
 }
 
 /// Hasil `POST /me/bookings/{id}/online-payments`.
@@ -397,6 +485,7 @@ class OnlinePaymentStart {
     required this.payment,
     required this.reused,
     this.message = '',
+    this.amountChanged = false,
   });
 
   final OnlinePayment payment;
@@ -405,6 +494,10 @@ class OnlinePaymentStart {
   /// false = HTTP 201 (transaksi baru).
   final bool reused;
   final String message;
+
+  /// true bila nominal dari server berbeda dari perkiraan yang ditampilkan
+  /// sebelum Snap dibuka. UI wajib meminta pengguna meninjau nominal baru.
+  final bool amountChanged;
 }
 
 /// Hasil `GET /me/online-payments/{order_id}`; envelope terluar `synced=false`
@@ -419,4 +512,398 @@ class OnlinePaymentSync {
   final OnlinePayment payment;
   final bool synced;
   final String message;
+
+  /// Pesan baku saat respons 200 membawa `synced=false` di envelope terluar.
+  String get statusNotice =>
+      synced ? '' : 'Status terbaru belum dapat diperiksa';
+
+  bool get needsRetry => !synced;
+}
+
+int? _asRupiah(dynamic value) {
+  if (value == null) return null;
+  if (value is int) return value;
+  if (value is num) return value.round();
+  final text = '$value'.trim();
+  if (text.isEmpty) return null;
+  return num.tryParse(text)?.round();
+}
+
+/// Ringkasan `billing` dari `GET /me/bookings/{id}`.
+///
+/// `total_price == null` berarti harga belum ditetapkan; `remaining_amount == 0`
+/// dengan harga ada berarti sisa nol/lunas. Keduanya tidak boleh disamakan.
+class BookingBilling {
+  const BookingBilling({
+    this.pricePerPerson,
+    this.totalPrice,
+    required this.paidAmount,
+    this.remainingAmount,
+    required this.paymentStatus,
+    required this.paymentStatusLabel,
+    this.openOnlinePayment,
+  });
+
+  factory BookingBilling.fromJson(Map<String, dynamic> json) {
+    final rawOpen = json['open_online_payment'];
+    final open = rawOpen is Map
+        ? OnlinePayment.fromJson(Map<String, dynamic>.from(rawOpen))
+        : null;
+    return BookingBilling(
+      pricePerPerson: _asRupiah(json['price_per_person']),
+      totalPrice: _asRupiah(json['total_price']),
+      paidAmount: _asRupiah(json['paid_amount']) ?? 0,
+      remainingAmount: _asRupiah(json['remaining_amount']),
+      paymentStatus: json['payment_status'] == null ? '' : '${json['payment_status']}',
+      paymentStatusLabel:
+          json['payment_status_label'] == null ? '' : '${json['payment_status_label']}',
+      openOnlinePayment: open,
+    );
+  }
+
+  final int? pricePerPerson;
+  final int? totalPrice;
+  final int paidAmount;
+  final int? remainingAmount;
+  final String paymentStatus;
+  final String paymentStatusLabel;
+  final OnlinePayment? openOnlinePayment;
+
+  bool get hasPriceSet => totalPrice != null;
+
+  bool get isPaid =>
+      paymentStatus == 'paid' || (totalPrice != null && remainingAmount == 0);
+
+  bool get hasVerifiedPayment => paidAmount > 0;
+
+  bool get hasRemaining => remainingAmount != null && remainingAmount! > 0;
+}
+
+/// Aturan nominal DP dan batas transaksi QRIS yang dikendalikan aplikasi.
+///
+/// Tidak ada fungsi pemecahan pembayaran otomatis: bila nominal melebihi batas,
+/// pilihan QRIS dinonaktifkan dan pengguna diarahkan ke kanal lain.
+class PaymentAmountRules {
+  PaymentAmountRules._();
+
+  /// Batas Bank Indonesia saat PRD disusun: Rp10.000.000 per transaksi QRIS.
+  static const int qrisMaxPerTransaction = 10000000;
+
+  static const List<String> purposes = ['full', 'dp', 'remaining'];
+
+  /// Pratinjau DP: `min(sisa, DP per orang × peserta)`.
+  ///
+  /// Null bila DP tidak memenuhi syarat: belum ada pembayaran terverifikasi,
+  /// DP per orang positif, ada sisa, dan booking masih boleh dibayar.
+  static int? dpPreviewAmount({
+    required int? remainingAmount,
+    required int dpPerPerson,
+    required int participants,
+    required int paidAmount,
+    required bool canPay,
+  }) {
+    if (!canPay || paidAmount > 0 || dpPerPerson <= 0 || participants <= 0) {
+      return null;
+    }
+    if (remainingAmount == null || remainingAmount <= 0) return null;
+    final dp = dpPerPerson * participants;
+    if (dp <= 0) return null;
+    return dp < remainingAmount ? dp : remainingAmount;
+  }
+
+  /// true bila nominal DP sama dengan sisa penuh; UI tidak perlu menampilkan
+  /// dua opsi yang menyiratkan nilai berbeda.
+  static bool dpSameAsFull({
+    required int? remainingAmount,
+    required int dpPerPerson,
+    required int participants,
+    required int paidAmount,
+    required bool canPay,
+  }) {
+    final dp = dpPreviewAmount(
+      remainingAmount: remainingAmount,
+      dpPerPerson: dpPerPerson,
+      participants: participants,
+      paidAmount: paidAmount,
+      canPay: canPay,
+    );
+    return dp != null && remainingAmount != null && dp == remainingAmount;
+  }
+
+  /// Booking masih boleh memulai transaksi online menurut tagihan server.
+  static bool canPayOnline({required String bookingStatus, required BookingBilling billing}) {
+    if (bookingStatus == 'cancelled') return false;
+    if (!billing.hasPriceSet || !billing.hasRemaining) return false;
+    if (billing.paymentStatus == 'paid' || billing.paymentStatus == 'waiting_verification') {
+      return false;
+    }
+    return true;
+  }
+
+  /// Batas QRIS efektif: Rp10.000.000, atau lebih rendah bila kanal menetapkan.
+  static int qrisLimit({int? channelMax}) {
+    if (channelMax != null && channelMax > 0 && channelMax < qrisMaxPerTransaction) {
+      return channelMax;
+    }
+    return qrisMaxPerTransaction;
+  }
+
+  static bool isQrisAmountAllowed(int amount, {int? channelMax}) {
+    if (amount <= 0) return false;
+    return amount <= qrisLimit(channelMax: channelMax);
+  }
+
+  /// Alasan penonaktifan QRIS untuk nominal sekarang, atau null bila boleh.
+  static String? qrisBlockedReason(int amount, {int? channelMax}) {
+    if (amount <= 0) return 'Nominal pembayaran belum tersedia.';
+    final limit = qrisLimit(channelMax: channelMax);
+    if (amount <= limit) return null;
+    return 'Nominal melebihi batas QRIS ${formatRupiah(limit)} per transaksi. '
+        'Pilih metode lain atau bayar sebagian; pembayaran tidak dipecah otomatis.';
+  }
+
+  static String formatRupiah(int amount) {
+    final digits = amount.abs().toString();
+    final buffer = StringBuffer();
+    for (var i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0) buffer.write('.');
+      buffer.write(digits[i]);
+    }
+    return 'Rp${buffer.toString()}';
+  }
+}
+
+enum OnlinePaymentErrorKind {
+  alreadyPaid,
+  priceNotSet,
+  dpNotAvailable,
+  dpAlreadyPaid,
+  proofPending,
+  bookingCancelled,
+  onlineUnavailable,
+  invalidPurpose,
+  validation,
+  unauthorized,
+  forbidden,
+  notFound,
+  rateLimited,
+  timeout,
+  offline,
+  serviceUnavailable,
+  invalidResponse,
+  invalidRedirect,
+  staleAccount,
+  invalidRequest,
+  unknown,
+}
+
+/// Error jalur pembayaran online dengan pesan aman untuk ditampilkan.
+///
+/// Turunan [ApiException] agar pemanggil lama yang menangkap ApiException tetap
+/// bekerja, sementara UI baru dapat membaca [kind].
+class OnlinePaymentException extends ApiException {
+  OnlinePaymentException(
+    super.message, {
+    required this.kind,
+    super.statusCode,
+    super.errors,
+    super.errorCode,
+    super.data,
+    super.retryAfterSeconds,
+    super.isTimeout,
+    super.isNetwork,
+  });
+
+  final OnlinePaymentErrorKind kind;
+
+  factory OnlinePaymentException.invalidResponse([String? message]) => OnlinePaymentException(
+        message ?? 'Respons pembayaran dari server tidak valid.',
+        kind: OnlinePaymentErrorKind.invalidResponse,
+      );
+
+  factory OnlinePaymentException.invalidRedirect() => OnlinePaymentException(
+        'Tautan pembayaran dari server tidak valid.',
+        kind: OnlinePaymentErrorKind.invalidRedirect,
+      );
+
+  factory OnlinePaymentException.staleAccount() => OnlinePaymentException(
+        'Sesi akun berubah; hasil pembayaran dari akun sebelumnya diabaikan.',
+        kind: OnlinePaymentErrorKind.staleAccount,
+      );
+
+  factory OnlinePaymentException.invalidRequest(String message) => OnlinePaymentException(
+        message,
+        kind: OnlinePaymentErrorKind.invalidRequest,
+      );
+
+  /// Memetakan error HTTP/jaringan ke kategori yang aman untuk pengguna.
+  factory OnlinePaymentException.fromApiException(ApiException error) {
+    if (error is OnlinePaymentException) return error;
+
+    OnlinePaymentException build(
+      OnlinePaymentErrorKind kind,
+      String message, {
+      int? statusCode,
+    }) =>
+        OnlinePaymentException(
+          message,
+          kind: kind,
+          statusCode: statusCode ?? error.statusCode,
+          errors: error.errors,
+          errorCode: error.errorCode,
+          data: error.data,
+          retryAfterSeconds: error.retryAfterSeconds,
+          isTimeout: error.isTimeout,
+          isNetwork: error.isNetwork,
+        );
+
+    if (error.isTimeout) {
+      return build(
+        OnlinePaymentErrorKind.timeout,
+        'Permintaan melewati batas waktu. Periksa status pembayaran sebelum mencoba lagi.',
+      );
+    }
+    if (error.isNetwork) {
+      return build(
+        OnlinePaymentErrorKind.offline,
+        'Tidak dapat terhubung ke server. Periksa koneksi internet Anda.',
+      );
+    }
+
+    switch (error.statusCode) {
+      case 401:
+        return build(
+          OnlinePaymentErrorKind.unauthorized,
+          'Sesi Anda sudah berakhir. Silakan masuk kembali.',
+        );
+      case 403:
+        return build(
+          OnlinePaymentErrorKind.forbidden,
+          'Anda tidak memiliki akses ke pesanan atau transaksi ini.',
+        );
+      case 404:
+        return build(
+          OnlinePaymentErrorKind.notFound,
+          'Transaksi atau pesanan tidak ditemukan.',
+        );
+      case 429:
+        return build(
+          OnlinePaymentErrorKind.rateLimited,
+          'Terlalu banyak permintaan. Coba lagi beberapa saat lagi.',
+        );
+      case 503:
+        return build(
+          OnlinePaymentErrorKind.serviceUnavailable,
+          'Layanan pembayaran tidak dapat dihubungi.',
+        );
+      case 422:
+        return _fromValidation(error);
+    }
+
+    if (error.statusCode != null && error.statusCode! >= 500) {
+      return build(
+        OnlinePaymentErrorKind.serviceUnavailable,
+        'Layanan pembayaran sedang mengalami gangguan. Coba lagi beberapa saat lagi.',
+      );
+    }
+
+    return build(
+      OnlinePaymentErrorKind.unknown,
+      error.message.trim().isEmpty
+          ? 'Pembayaran online gagal diproses.'
+          : error.message.trim(),
+    );
+  }
+
+  static OnlinePaymentException _fromValidation(ApiException error) {
+    final messages = <String>[
+      ...error.errors.values
+          .expand((items) => items)
+          .map((item) => item.trim())
+          .where((item) => item.isNotEmpty),
+      if (error.message.trim().isNotEmpty) error.message.trim(),
+    ];
+    final joined = messages.join(' ').toLowerCase();
+
+    OnlinePaymentException build(OnlinePaymentErrorKind kind, String message) =>
+        OnlinePaymentException(
+          message,
+          kind: kind,
+          statusCode: 422,
+          errors: error.errors,
+          errorCode: error.errorCode,
+          data: error.data,
+          retryAfterSeconds: error.retryAfterSeconds,
+        );
+
+    if (joined.contains('sudah lunas')) {
+      return build(OnlinePaymentErrorKind.alreadyPaid, 'Pemesanan ini sudah lunas.');
+    }
+    if (joined.contains('menunggu verifikasi') ||
+        (joined.contains('bukti') && joined.contains('menunggu'))) {
+      return build(
+        OnlinePaymentErrorKind.proofPending,
+        'Masih ada bukti transfer yang menunggu verifikasi admin.',
+      );
+    }
+    if (joined.contains('harga') &&
+        (joined.contains('belum ditetapkan') ||
+            joined.contains('belum ada') ||
+            joined.contains('tidak tersedia'))) {
+      return build(
+        OnlinePaymentErrorKind.priceNotSet,
+        'Harga paket ini belum ditetapkan. Hubungi admin travel untuk tagihan.',
+      );
+    }
+    if (joined.contains('dp sudah dibayar') ||
+        (joined.contains('dp') && joined.contains('sudah dibayar'))) {
+      return build(
+        OnlinePaymentErrorKind.dpAlreadyPaid,
+        'DP sudah dibayar. Pilih pelunasan (remaining).',
+      );
+    }
+    if (joined.contains('nominal dp belum diatur') ||
+        (joined.contains('dp') &&
+            (joined.contains('belum diatur') ||
+                joined.contains('tidak tersedia') ||
+                joined.contains('belum tersedia')))) {
+      return build(
+        OnlinePaymentErrorKind.dpNotAvailable,
+        'Nominal DP belum diatur admin. Pilih pembayaran penuh.',
+      );
+    }
+    if (joined.contains('dibatalkan')) {
+      return build(
+        OnlinePaymentErrorKind.bookingCancelled,
+        'Pemesanan ini sudah dibatalkan.',
+      );
+    }
+    if (joined.contains('pembayaran online belum tersedia')) {
+      return build(
+        OnlinePaymentErrorKind.onlineUnavailable,
+        'Pembayaran online belum tersedia. Silakan gunakan transfer manual.',
+      );
+    }
+    if (joined.contains('pilihan pembayaran tidak dikenal') || joined.contains('purpose')) {
+      return build(
+        OnlinePaymentErrorKind.invalidPurpose,
+        'Pilihan pembayaran tidak dikenal. Gunakan full, dp, atau remaining.',
+      );
+    }
+
+    final serverText = messages.firstWhere(
+      (item) => !_isGenericValidationMessage(item),
+      orElse: () => '',
+    );
+    return build(
+      OnlinePaymentErrorKind.validation,
+      serverText.isNotEmpty ? serverText : 'Permintaan pembayaran tidak valid.',
+    );
+  }
+
+  static bool _isGenericValidationMessage(String message) {
+    final lower = message.toLowerCase();
+    return lower.contains('the given data was invalid') ||
+        lower.contains('validation failed');
+  }
 }

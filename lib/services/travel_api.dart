@@ -4,8 +4,10 @@ import 'package:flutter/foundation.dart';
 
 import '../core/api_client.dart';
 import '../core/storage/app_storage.dart';
-import 'assistant_memory.dart';
 import '../models/models.dart';
+import '../models/payment_models.dart';
+import 'assistant_memory.dart';
+import 'midtrans_redirect.dart';
 
 /// Status hasil `GET /me/tracker`.
 ///
@@ -121,6 +123,13 @@ class TravelApi {
   TravelApi([ApiClient? client]) : client = client ?? ApiClient();
 
   final ApiClient client;
+
+  /// Permintaan sinkronisasi status yang sedang berjalan per akun+order.
+  final Map<String, Future<OnlinePaymentSync>> _onlinePaymentSyncInFlight = {};
+
+  /// Booking yang POST online-payments-nya timeout; percobaan berikutnya
+  /// wajib rekonsiliasi lewat GET riwayat sebelum boleh POST lagi.
+  final Set<String> _onlinePaymentNeedsReconcile = {};
 
   /// Profil pengguna yang sedang login saat ini (disimpan persisten ke storage & memori)
   static AppUser? _currentUser;
@@ -683,15 +692,288 @@ class TravelApi {
     return (response['data'] as Map?)?.cast<String, dynamic>() ?? const {};
   }
 
+  /// Detail pesanan milik sendiri, termasuk `billing` dan `open_online_payment`.
+  Future<Map<String, dynamic>> bookingDetail(int bookingId) async {
+    final response = await client.get('/me/bookings/$bookingId');
+    final data = response['data'];
+    if (data is! Map) {
+      throw ApiException('Respons detail pesanan dari server tidak valid.');
+    }
+    return Map<String, dynamic>.from(data);
+  }
+
+  /// Ringkasan tagihan (`billing`) dari detail pesanan.
+  Future<BookingBilling> bookingBilling(int bookingId) async {
+    final data = await bookingDetail(bookingId);
+    final billing = data['billing'];
+    if (billing is! Map) {
+      throw ApiException('Rincian tagihan pesanan tidak tersedia.');
+    }
+    return BookingBilling.fromJson(Map<String, dynamic>.from(billing));
+  }
+
+  /// Riwayat bukti pembayaran manual milik pesanan.
+  Future<List<Map<String, dynamic>>> bookingPayments(int bookingId) async {
+    final response = await client.get('/me/bookings/$bookingId/payments');
+    final rows = response['data'];
+    if (rows is! List) return const [];
+    return rows
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList(growable: false);
+  }
+
+  String get _onlineAccountKey => client.token ?? '';
+
+  void _ensureSameOnlineAccount(String accountKey) {
+    if ((client.token ?? '') != accountKey) {
+      throw OnlinePaymentException.staleAccount();
+    }
+  }
+
+  String _validatedOnlinePurpose(String purpose) {
+    final normalized = purpose.trim();
+    if (!PaymentAmountRules.purposes.contains(normalized)) {
+      throw OnlinePaymentException(
+        'Pilihan pembayaran tidak dikenal. Gunakan full, dp, atau remaining.',
+        kind: OnlinePaymentErrorKind.invalidPurpose,
+      );
+    }
+    return normalized;
+  }
+
+  /// Riwayat transaksi online (`GET /me/bookings/{id}/online-payments`),
+  /// dipakai untuk rekonsiliasi bila `order_id` lokal hilang.
+  Future<List<OnlinePayment>> bookingOnlinePayments(int bookingId) async {
+    if (bookingId <= 0) {
+      throw OnlinePaymentException.invalidRequest('ID pesanan tidak valid.');
+    }
+    final accountKey = _onlineAccountKey;
+    try {
+      final rows = await _fetchBookingOnlinePayments(bookingId);
+      _ensureSameOnlineAccount(accountKey);
+      return rows;
+    } on OnlinePaymentException {
+      rethrow;
+    } on ApiException catch (error) {
+      throw OnlinePaymentException.fromApiException(error);
+    }
+  }
+
+  Future<List<OnlinePayment>> _fetchBookingOnlinePayments(int bookingId) async {
+    final response = await client.get('/me/bookings/$bookingId/online-payments');
+    final rows = response['data'];
+    if (rows is! List) {
+      throw OnlinePaymentException.invalidResponse();
+    }
+    final payments = <OnlinePayment>[];
+    for (final raw in rows) {
+      if (raw is! Map) {
+        throw OnlinePaymentException.invalidResponse();
+      }
+      final payment = OnlinePayment.fromJson(Map<String, dynamic>.from(raw));
+      if (payment.orderId.isEmpty) {
+        throw OnlinePaymentException.invalidResponse();
+      }
+      payments.add(payment);
+    }
+    return payments;
+  }
+
+  /// POST `/me/bookings/{id}/online-payments` dengan body HANYA
+  /// `{"purpose": "full|dp|remaining"}`.
+  ///
+  /// 201 = transaksi baru (`reused=false`), 200 = transaksi terbuka yang sama
+  /// dipakai ulang (`reused=true`). Nominal selalu dari server; [expectedAmount]
+  /// hanya untuk menandai perubahan nominal agar UI meminta peninjauan.
+  Future<OnlinePaymentStart> createOnlinePayment(
+    int bookingId, {
+    String purpose = 'full',
+    int? expectedAmount,
+  }) async {
+    if (bookingId <= 0) {
+      throw OnlinePaymentException.invalidRequest('ID pesanan tidak valid.');
+    }
+    final normalizedPurpose = _validatedOnlinePurpose(purpose);
+    final accountKey = _onlineAccountKey;
+    final reconcileKey = '$accountKey|$bookingId';
+
+    if (_onlinePaymentNeedsReconcile.contains(reconcileKey)) {
+      final open = await _reconcileOpenOnlinePayment(
+        bookingId,
+        purpose: normalizedPurpose,
+        accountKey: accountKey,
+      );
+      _onlinePaymentNeedsReconcile.remove(reconcileKey);
+      if (open != null) {
+        return _startFromPayment(
+          open,
+          bookingId: bookingId,
+          purpose: normalizedPurpose,
+          expectedAmount: expectedAmount,
+          reused: true,
+          message: 'Transaksi sebelumnya ditemukan dan dilanjutkan.',
+        );
+      }
+    }
+
+    ApiResponse response;
+    try {
+      response = await client.postWithStatus(
+        '/me/bookings/$bookingId/online-payments',
+        {'purpose': normalizedPurpose},
+      );
+    } on OnlinePaymentException {
+      rethrow;
+    } on ApiException catch (error) {
+      final mapped = OnlinePaymentException.fromApiException(error);
+      if (mapped.kind == OnlinePaymentErrorKind.timeout) {
+        _onlinePaymentNeedsReconcile.add(reconcileKey);
+      }
+      throw mapped;
+    }
+    _ensureSameOnlineAccount(accountKey);
+    _onlinePaymentNeedsReconcile.remove(reconcileKey);
+
+    if (response.statusCode != 200 && response.statusCode != 201) {
+      throw OnlinePaymentException.invalidResponse();
+    }
+    final rawData = response.body['data'];
+    if (rawData is! Map) {
+      throw OnlinePaymentException.invalidResponse();
+    }
+    final payment = OnlinePayment.fromJson(Map<String, dynamic>.from(rawData));
+    return _startFromPayment(
+      payment,
+      bookingId: bookingId,
+      purpose: normalizedPurpose,
+      expectedAmount: expectedAmount,
+      reused: response.statusCode == 200,
+      message: response.body['message']?.toString() ?? '',
+    );
+  }
+
+  Future<OnlinePayment?> _reconcileOpenOnlinePayment(
+    int bookingId, {
+    required String purpose,
+    required String accountKey,
+  }) async {
+    List<OnlinePayment> payments;
+    try {
+      payments = await _fetchBookingOnlinePayments(bookingId);
+    } on OnlinePaymentException {
+      rethrow;
+    } on ApiException catch (error) {
+      throw OnlinePaymentException.fromApiException(error);
+    }
+    _ensureSameOnlineAccount(accountKey);
+    for (final payment in payments) {
+      if (payment.purpose == purpose && payment.isOpen) return payment;
+    }
+    return null;
+  }
+
+  OnlinePaymentStart _startFromPayment(
+    OnlinePayment payment, {
+    required int bookingId,
+    required String purpose,
+    int? expectedAmount,
+    required bool reused,
+    required String message,
+  }) {
+    if (payment.orderId.isEmpty) {
+      throw OnlinePaymentException.invalidResponse();
+    }
+    if (payment.bookingId != null && payment.bookingId != bookingId) {
+      throw OnlinePaymentException.invalidResponse();
+    }
+    if (payment.purpose != purpose) {
+      throw OnlinePaymentException.invalidResponse();
+    }
+    if (payment.amount <= 0) {
+      throw OnlinePaymentException.invalidResponse();
+    }
+    if (!MidtransRedirect.isAllowed(
+      payment.redirectUrl,
+      isProduction: payment.isProduction,
+    )) {
+      throw OnlinePaymentException.invalidRedirect();
+    }
+    return OnlinePaymentStart(
+      payment: payment,
+      reused: reused,
+      message: message,
+      amountChanged: expectedAmount != null && payment.amount.round() != expectedAmount,
+    );
+  }
+
+  /// GET `/me/online-payments/{order_id}`.
+  ///
+  /// `synced` dibaca di envelope TERLUAR dan dipertahankan (`false` =
+  /// sinkronisasi gagal; status terakhir tetap dikembalikan). Permintaan
+  /// bersamaan untuk order+akun yang sama digabung.
+  Future<OnlinePaymentSync> syncOnlinePayment(String orderId) {
+    final normalized = orderId.trim();
+    if (normalized.isEmpty) {
+      return Future.error(
+        OnlinePaymentException.invalidRequest('ID transaksi tidak valid.'),
+      );
+    }
+    final accountKey = _onlineAccountKey;
+    final key = '$accountKey|$normalized';
+    final inFlight = _onlinePaymentSyncInFlight[key];
+    if (inFlight != null) return inFlight;
+
+    late final Future<OnlinePaymentSync> future;
+    future = _fetchOnlinePaymentStatus(normalized, accountKey).whenComplete(() {
+      if (identical(_onlinePaymentSyncInFlight[key], future)) {
+        _onlinePaymentSyncInFlight.remove(key);
+      }
+    });
+    _onlinePaymentSyncInFlight[key] = future;
+    return future;
+  }
+
+  Future<OnlinePaymentSync> _fetchOnlinePaymentStatus(
+    String orderId,
+    String accountKey,
+  ) async {
+    final Map<String, dynamic> body;
+    try {
+      body = await client.get('/me/online-payments/${Uri.encodeComponent(orderId)}');
+    } on OnlinePaymentException {
+      rethrow;
+    } on ApiException catch (error) {
+      throw OnlinePaymentException.fromApiException(error);
+    }
+    _ensureSameOnlineAccount(accountKey);
+    final rawData = body['data'];
+    if (rawData is! Map) {
+      throw OnlinePaymentException.invalidResponse();
+    }
+    final payment = OnlinePayment.fromJson(Map<String, dynamic>.from(rawData));
+    if (payment.orderId.isEmpty || payment.orderId != orderId) {
+      throw OnlinePaymentException.invalidResponse();
+    }
+    // `synced=false` di envelope terluar = pemeriksaan ke Midtrans gagal.
+    // Respons normal boleh tidak menyertakan `synced` (dianggap tersinkron).
+    final rawSynced = body['synced'];
+    final synced = rawSynced != false;
+    return OnlinePaymentSync(
+      payment: payment,
+      synced: synced,
+      message: body['message']?.toString() ?? '',
+    );
+  }
+
+  /// Dipertahankan untuk pemanggil lama; gunakan [createOnlinePayment] agar
+  /// status reuse dan validasi redirect terbaca.
   Future<Map<String, dynamic>> startOnlinePayment(
     int bookingId, {
     String purpose = 'full',
   }) async {
-    final response = await client.post(
-      '/me/bookings/$bookingId/online-payments',
-      {'purpose': purpose},
-    );
-    return (response['data'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final started = await createOnlinePayment(bookingId, purpose: purpose);
+    return started.payment.toJson();
   }
 
   Future<Map<String, dynamic>> submitManualPayment({
