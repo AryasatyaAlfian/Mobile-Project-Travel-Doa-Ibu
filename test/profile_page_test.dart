@@ -375,7 +375,8 @@ void main() {
       expect(find.text('Pilih Bank'), findsOneWidget);
       expect(find.text('BCA'), findsWidgets);
       expect(find.text('001234567890'), findsOneWidget);
-      expect(find.text('PT Doa Ibu Wisata Mandiri'), findsOneWidget);
+      // holder tampil di kartu rekening DAN di detail rekening terpilih (2 tempat sah)
+      expect(find.text('PT Doa Ibu Wisata Mandiri'), findsWidgets);
       expect(find.text('Petunjuk Pembayaran'), findsOneWidget);
     });
   });
