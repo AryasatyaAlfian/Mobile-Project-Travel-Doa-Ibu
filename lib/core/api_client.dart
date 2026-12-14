@@ -31,6 +31,15 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+/// Respons API mentah beserta kode HTTP (dibutuhkan untuk membedakan 201 baru
+/// vs 200 reuse pada pembuatan transaksi online).
+class ApiResponse {
+  const ApiResponse({required this.statusCode, required this.body});
+
+  final int statusCode;
+  final Map<String, dynamic> body;
+}
+
 /// Wrapper tipis di atas package:http: JSON, token Bearer, dan error handling.
 class ApiClient {
   ApiClient({http.Client? httpClient, String? baseUrl})
@@ -64,6 +73,14 @@ class ApiClient {
 
   Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]) {
     return _send(() => _http.post(_uri(path), headers: _headers(), body: jsonEncode(body ?? {})));
+  }
+
+  /// Seperti [post] tetapi mempertahankan kode status HTTP (201/200) untuk
+  /// kontrak yang membedakan transaksi baru vs dipakai ulang.
+  Future<ApiResponse> postWithStatus(String path, [Map<String, dynamic>? body]) {
+    return _sendResponse(
+      () => _http.post(_uri(path), headers: _headers(), body: jsonEncode(body ?? {})),
+    );
   }
 
   /// POST dengan header tambahan (mis. Idempotency-Key untuk SOS).
@@ -106,8 +123,10 @@ class ApiClient {
 
     final http.Response response;
     try {
-      final streamed = await request.send().timeout(ApiConfig.timeout);
-      response = await http.Response.fromStream(streamed);
+      // Gunakan klien yang disuntikkan agar upload bisa diuji dan mengikuti
+      // konfigurasi transport yang sama dengan request JSON.
+      final streamed = await _http.send(request).timeout(ApiConfig.timeout);
+      response = await http.Response.fromStream(streamed).timeout(ApiConfig.timeout);
     } on TimeoutException {
       throw ApiException('Unggahan melewati batas waktu. Coba lagi.');
     } catch (_) {
@@ -153,7 +172,10 @@ class ApiClient {
         if (token != null) 'Authorization': 'Bearer $token',
       };
 
-  Future<Map<String, dynamic>> _send(Future<http.Response> Function() request) async {
+  Future<Map<String, dynamic>> _send(Future<http.Response> Function() request) async =>
+      (await _sendResponse(request)).body;
+
+  Future<ApiResponse> _sendResponse(Future<http.Response> Function() request) async {
     final http.Response response;
     try {
       response = await request().timeout(ApiConfig.timeout);
@@ -175,7 +197,9 @@ class ApiClient {
     }
     final body = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{'data': decoded};
 
-    if (response.statusCode >= 200 && response.statusCode < 300) return body;
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return ApiResponse(statusCode: response.statusCode, body: body);
+    }
 
     return _throwApiError(response, body);
   }

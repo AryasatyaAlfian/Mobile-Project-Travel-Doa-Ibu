@@ -339,9 +339,9 @@ void main() {
 
       // Verifikasi layar pembayaran aktif
       expect(find.text('Tagihan Anda'), findsOneWidget);
-      expect(find.text('Bayar Sekarang'), findsOneWidget);
-      expect(find.text('Virtual Account'), findsOneWidget);
-      expect(find.text('Sisa Waktu'), findsOneWidget);
+      expect(find.text('Konfirmasi Pesanan'), findsOneWidget);
+      expect(find.text('Tagihan Anda'), findsOneWidget);
+      expect(find.textContaining('Pembayaran dilakukan manual'), findsOneWidget);
     });
 
     testWidgets('Step 3 proses pembayaran memanggil API bookings dengan departure_group_id', (tester) async {
@@ -369,8 +369,8 @@ void main() {
       await tester.tap(find.text('Lanjut ke Konfirmasi Pesanan'));
       await tester.pumpAndSettle();
 
-      // Step 3: Tekan Bayar Sekarang
-      await tester.tap(find.text('Bayar Sekarang'));
+      // Step 3: Tekan Konfirmasi Pesanan
+      await tester.tap(find.text('Konfirmasi Pesanan'));
       await tester.pump();
       await tester.pumpAndSettle();
 

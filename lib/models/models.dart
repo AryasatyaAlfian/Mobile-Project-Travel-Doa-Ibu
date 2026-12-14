@@ -400,6 +400,10 @@ class BookingRequest {
     this.specialRequests,
     this.contactPreference = 'whatsapp',
     this.roomType,
+    this.nik,
+    this.passportNumber,
+    this.birthDate,
+    this.paymentType,
   });
 
   final int packageCategoryId;
@@ -415,11 +419,27 @@ class BookingRequest {
   final String contactPreference; // whatsapp | email | phone
   final String? roomType;
 
+  /// Kolom identitas yang dikirim terpisah (bukan lagi di `special_requests`).
+  final String? nik;
+  final String? passportNumber;
+  final DateTime? birthDate;
+
+  /// `full` atau `dp`; DP hanya dipilih bila server menyediakan nominalnya.
+  final String? paymentType;
+
   Map<String, dynamic> toJson() => {
         'package_category_id': packageCategoryId,
         if (packageId != null) 'package_id': packageId,
         if (departureGroupId != null) 'departure_group_id': departureGroupId,
         if (roomType != null && roomType!.isNotEmpty) 'room_type': roomType,
+        if (nik != null && nik!.isNotEmpty) 'nik': nik,
+        if (passportNumber != null && passportNumber!.isNotEmpty)
+          'passport_number': passportNumber,
+        if (birthDate != null)
+          'birth_date':
+              '${birthDate!.year.toString().padLeft(4, '0')}-${birthDate!.month.toString().padLeft(2, '0')}-${birthDate!.day.toString().padLeft(2, '0')}',
+        if (paymentType != null && paymentType!.isNotEmpty)
+          'payment_type': paymentType,
         'customer_name': customerName,
         'customer_whatsapp': customerWhatsapp,
         'customer_email': customerEmail,

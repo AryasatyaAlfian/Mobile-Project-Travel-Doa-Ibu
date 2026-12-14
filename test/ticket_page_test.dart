@@ -108,7 +108,7 @@ void main() {
       expect(find.text('Paket'), findsOneWidget);
       expect(find.text('Open Trip Labuan Bajo 3 Hari 2 Malam'), findsWidgets);
       expect(find.text('test'), findsOneWidget);
-      expect(find.text('Transfer Bank / Midtrans'), findsOneWidget);
+      expect(find.text('Belum tercatat'), findsOneWidget);
 
       // Tutup dialog
       await tester.tap(find.byIcon(Icons.close_rounded));

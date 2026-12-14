@@ -6,7 +6,7 @@ import '../core/storage/app_storage.dart';
 import '../models/models.dart';
 import '../services/travel_api.dart';
 import 'profile_account_info_page.dart';
-import 'profile_digital_payment_page.dart';
+import 'payment_methods_page.dart';
 import 'profile_logout_page.dart';
 import 'profile_security_page.dart';
 import 'profile_settings_page.dart';
@@ -440,17 +440,18 @@ class _ProfilePageState extends State<ProfilePage> {
                         },
                       ),
 
-                      // Menu 4: Digital Payment (Khusus Jemaah)
+                      // Menu 4: Metode Pembayaran (online Midtrans + manual).
                       if (!isStaff)
                         _buildMenuCard(
-                          icon: Icons.credit_card_rounded,
-                          title: 'Digital Payment',
-                          subtitle: 'Kelola kartu dan metode pembayaran',
+                          cardKey: const Key('profile-menu-payment'),
+                          icon: Icons.account_balance_rounded,
+                          title: 'Metode Pembayaran',
+                          subtitle: 'Bayar online atau transfer bank/QRIS',
                           onTap: () {
                             Navigator.push(
                               context,
                               SmoothPageRoute(
-                                page: const ProfileDigitalPaymentPage(),
+                                page: PaymentMethodsPage(api: widget.api),
                               ),
                             );
                           },

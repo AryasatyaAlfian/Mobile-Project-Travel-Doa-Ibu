@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../core/api_client.dart';
 import '../core/storage/app_storage.dart';
 import '../models/models.dart';
+import '../models/payment_models.dart';
 
 /// Status hasil `GET /me/tracker`.
 ///
@@ -355,85 +356,183 @@ class TravelApi {
 
   /// Mengirimkan permintaan OTP reset password ke email.
   /// Backend: POST /api/v1/auth/password/forgot
+  ///
+  /// Fail-closed: kegagalan jaringan, timeout, 429, dan 5xx diteruskan ke UI.
+  /// Tidak ada lagi fallback "seolah-olah kode terkirim".
   Future<Map<String, dynamic>> requestPasswordReset(String email) async {
-    try {
-      final json = await client.post('/auth/password/forgot', {'email': email});
-      return {
-        'message': json['message'] as String? ?? 'Kode verifikasi telah dikirimkan ke email Anda.',
-        'resend_after': (json['resend_after'] as num?)?.toInt() ?? 60,
-      };
-    } on ApiException catch (e) {
-      if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
-        rethrow;
-      }
-      // shortcut: offline fallback simulasi saat backend lokal mati, hapus saat production
-      return {
-        'message': 'Kode verifikasi 6 digit telah dikirimkan ke email Anda.',
-        'resend_after': 60,
-      };
-    } catch (_) {
-      return {
-        'message': 'Kode verifikasi 6 digit telah dikirimkan ke email Anda.',
-        'resend_after': 60,
-      };
-    }
+    final json = await client.post('/auth/password/forgot', {'email': email});
+    return {
+      'message': json['message'] as String? ?? 'Kode verifikasi telah dikirimkan ke email Anda.',
+      'resend_after': (json['resend_after'] as num?)?.toInt() ?? 60,
+    };
   }
 
-  /// Verifikasi kode OTP 6 digit dan mengembalikan reset_token untuk step reset.
+  /// Verifikasi kode OTP 6 digit dan mengembalikan reset_token (64 karakter)
+  /// yang diterbitkan server untuk langkah reset.
   /// Backend: POST /api/v1/auth/password/verify-otp
   Future<String> verifyPasswordResetOtp({required String email, required String otp}) async {
-    try {
-      final json = await client.post('/auth/password/verify-otp', {
-        'email': email,
-        'otp': otp,
-      });
-      final token = json['reset_token'] as String?;
-      if (token == null || token.isEmpty) {
-        throw ApiException('Token reset password tidak valid dari server.');
-      }
-      return token;
-    } on ApiException catch (e) {
-      if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
-        rethrow;
-      }
-      // shortcut: offline fallback simulasi jika 6 digit angka, hapus saat production
-      if (otp.length == 6 && int.tryParse(otp) != null) {
-        return 'mock_reset_token_${DateTime.now().millisecondsSinceEpoch}';
-      }
-      throw ApiException('Kode verifikasi harus 6 digit angka.');
-    } catch (_) {
-      if (otp.length == 6 && int.tryParse(otp) != null) {
-        return 'mock_reset_token_${DateTime.now().millisecondsSinceEpoch}';
-      }
+    if (!RegExp(r'^\d{6}$').hasMatch(otp)) {
       throw ApiException('Kode verifikasi harus 6 digit angka.');
     }
+    final json = await client.post('/auth/password/verify-otp', {
+      'email': email,
+      'otp': otp,
+    });
+    final rawToken = json['reset_token'];
+    if (rawToken is! String || rawToken.length != 64 || rawToken.trim() != rawToken) {
+      throw ApiException('Token reset password tidak valid dari server.');
+    }
+    return rawToken;
   }
 
-  /// Reset kata sandi baru menggunakan reset_token dari verifikasi OTP.
+  /// Reset kata sandi baru menggunakan reset_token 64 karakter dari server.
   /// Backend: POST /api/v1/auth/password/reset
+  ///
+  /// Fail-closed: token tidak sah (422), 429, 5xx, timeout, maupun offline
+  /// semuanya dilempar ke UI; tidak ada klaim sukses palsu.
   Future<String> resetPassword({
     required String email,
     required String resetToken,
     required String password,
     required String passwordConfirmation,
   }) async {
-    try {
-      final json = await client.post('/auth/password/reset', {
-        'email': email,
-        'reset_token': resetToken,
-        'password': password,
-        'password_confirmation': passwordConfirmation,
-      });
-      return json['message'] as String? ?? 'Kata sandi berhasil diubah.';
-    } on ApiException catch (e) {
-      if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
-        rethrow;
-      }
-      // shortcut: offline fallback simulasi, hapus saat production
-      return 'Kata sandi berhasil diubah.';
-    } catch (_) {
-      return 'Kata sandi berhasil diubah.';
+    if (resetToken.length != 64 || resetToken.trim() != resetToken) {
+      throw ApiException(
+        'Sesi reset password tidak valid atau kedaluwarsa. Ulangi dari permintaan kode OTP.',
+        statusCode: 422,
+      );
     }
+    final json = await client.post('/auth/password/reset', {
+      'email': email,
+      'reset_token': resetToken,
+      'password': password,
+      'password_confirmation': passwordConfirmation,
+    });
+    return json['message'] as String? ?? 'Kata sandi berhasil diubah.';
+  }
+
+  // ---- Pembayaran manual (tanpa payment gateway) ----
+
+  /// Backend: GET /api/v1/payment-info
+  ///
+  /// Satu-satunya sumber rekening resmi, QRIS, DP, cicilan, dan flag
+  /// `manual_payment_available`. Melempar [ApiException] bila gagal dimuat.
+  Future<PaymentInfo> paymentInfo() async {
+    final json = await client.get('/payment-info');
+    final data = json['data'];
+    if (data is! Map) {
+      throw ApiException('Respons info pembayaran tidak valid.');
+    }
+    return PaymentInfo.fromJson(Map<String, dynamic>.from(data));
+  }
+
+  /// Backend: GET /api/v1/me/bookings/{id}/payments
+  Future<List<Map<String, dynamic>>> myBookingPayments(int bookingId) async {
+    final json = await client.get('/me/bookings/$bookingId/payments');
+    final list = json['data'];
+    if (list is! List) return const [];
+    return list
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList(growable: false);
+  }
+
+  /// Backend: POST /api/v1/me/bookings/{id}/payments (multipart).
+  ///
+  /// 201 berarti bukti tersimpan dan berstatus `pending` (menunggu verifikasi
+  /// admin), bukan lunas. Error 422/429/5xx diteruskan sebagai [ApiException].
+  Future<PaymentSubmission> submitPaymentProof({
+    required int bookingId,
+    required String method,
+    String? bankName,
+    String? senderName,
+    required int amount,
+    required DateTime transferredAt,
+    required String proofPath,
+    required String proofFilename,
+  }) async {
+    final fields = <String, String>{
+      'method': method,
+      if (bankName != null && bankName.trim().isNotEmpty) 'bank_name': bankName.trim(),
+      if (senderName != null && senderName.trim().isNotEmpty) 'sender_name': senderName.trim(),
+      'amount': '$amount',
+      'transferred_at': _dateOnly(transferredAt),
+    };
+    final json = await client.postMultipart(
+      '/me/bookings/$bookingId/payments',
+      field: 'proof',
+      filePath: proofPath,
+      filename: proofFilename,
+      fields: fields,
+    );
+    final rawData = json['data'];
+    final data = rawData is Map ? Map<String, dynamic>.from(rawData) : <String, dynamic>{};
+    return PaymentSubmission.fromJson(
+      data,
+      message: json['message'] as String? ?? '',
+    );
+  }
+
+  String _dateOnly(DateTime date) {
+    final y = date.year.toString().padLeft(4, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    final d = date.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  /// Backend: POST /api/v1/me/bookings/{id}/online-payments.
+  ///
+  /// Body HANYA `purpose` (`full`/`dp`/`remaining`); nominal dihitung server.
+  /// 201 = transaksi baru, 200 = transaksi terbuka dengan nominal sama dipakai
+  /// ulang. 422/503 diteruskan sebagai [ApiException].
+  Future<OnlinePaymentStart> startOnlinePayment({
+    required int bookingId,
+    required String purpose,
+  }) async {
+    if (purpose != 'full' && purpose != 'dp' && purpose != 'remaining') {
+      throw ApiException('Pilihan pembayaran tidak dikenal. Gunakan full, dp, atau remaining.');
+    }
+    final response = await client.postWithStatus(
+      '/me/bookings/$bookingId/online-payments',
+      {'purpose': purpose},
+    );
+    final rawData = response.body['data'];
+    if (rawData is! Map) {
+      throw ApiException('Respons pembayaran online tidak valid.');
+    }
+    return OnlinePaymentStart(
+      payment: OnlinePayment.fromJson(Map<String, dynamic>.from(rawData)),
+      reused: response.statusCode == 200,
+      message: response.body['message'] as String? ?? '',
+    );
+  }
+
+  /// Backend: GET /api/v1/me/bookings/{id}/online-payments
+  Future<List<OnlinePayment>> listOnlinePayments(int bookingId) async {
+    final json = await client.get('/me/bookings/$bookingId/online-payments');
+    final list = json['data'];
+    if (list is! List) return const [];
+    return list
+        .whereType<Map>()
+        .map((e) => OnlinePayment.fromJson(Map<String, dynamic>.from(e)))
+        .toList(growable: false);
+  }
+
+  /// Backend: GET /api/v1/me/online-payments/{order_id}.
+  ///
+  /// Envelope terluar `synced=false` dipertahankan pada hasil; pemanggil tidak
+  /// boleh membuang status terakhir atau mengklaim lunas saat sinkron gagal.
+  Future<OnlinePaymentSync> syncOnlinePayment(String orderId) async {
+    final json = await client.get('/me/online-payments/${Uri.encodeComponent(orderId)}');
+    final rawData = json['data'];
+    if (rawData is! Map) {
+      throw ApiException('Respons status pembayaran online tidak valid.');
+    }
+    return OnlinePaymentSync(
+      payment: OnlinePayment.fromJson(Map<String, dynamic>.from(rawData)),
+      synced: json['synced'] != false,
+      message: json['message'] as String? ?? '',
+    );
   }
 
   /// Memuat profil user terbaru dari `/auth/me`

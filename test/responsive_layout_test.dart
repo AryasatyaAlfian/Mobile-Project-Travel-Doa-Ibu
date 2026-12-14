@@ -15,14 +15,12 @@ import 'package:mobile_project_doa_ibu/ui/forgot_password_page.dart';
 import 'package:mobile_project_doa_ibu/ui/muthawwif_guard_page.dart';
 import 'package:mobile_project_doa_ibu/ui/package_detail_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_account_info_page.dart';
+import 'package:mobile_project_doa_ibu/ui/payment_methods_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_bank_transfer_qris_page.dart';
-import 'package:mobile_project_doa_ibu/ui/profile_card_payment_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_change_password_page.dart';
-import 'package:mobile_project_doa_ibu/ui/profile_digital_payment_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_language_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_logout_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_page.dart';
-import 'package:mobile_project_doa_ibu/ui/profile_paypal_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_security_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_settings_page.dart';
 import 'package:mobile_project_doa_ibu/ui/ticket_page.dart';
@@ -47,6 +45,25 @@ const devices = <String, Size>{
 TravelApi fakeApi() => TravelApi(
       ApiClient(
         httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/payment-info')) {
+            return http.Response(
+              jsonEncode({
+                'data': {
+                  'manual_payment_available': false,
+                  'bank_accounts': [],
+                  'qris': null,
+                  'instructions': '',
+                  'accepted_methods': [],
+                  'down_payment': null,
+                  'installment': {'available': false, 'note': null},
+                  'online_payment_available': false,
+                  'midtrans': null,
+                },
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
           if (request.url.path.endsWith('/packages')) {
             return http.Response(
               jsonEncode({
@@ -253,11 +270,8 @@ void main() {
       'Pengaturan': () => const ProfileSettingsPage(),
       'Bahasa': () => const ProfileLanguagePage(),
       'Keluar': () => const ProfileLogoutPage(),
-      'Metode pembayaran': () => const ProfilePaymentMethodsPage(),
-      'Dompet digital': () => const ProfileDigitalPaymentPage(),
-      'PayPal': () => const ProfilePaypalPage(),
-      'PayPal terhubung': () => const ProfilePaypalSuccessPage(),
-      'Transfer bank/QRIS': () => const ProfileBankTransferQrisPage(),
+      'Metode pembayaran': () => PaymentMethodsPage(api: fakeApi()),
+      'Transfer bank/QRIS': () => ProfileBankTransferQrisPage(api: fakeApi()),
       'Tiket': () => const TicketPage(),
     };
 

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/breakpoints.dart';
 import '../core/smooth_page_route.dart';
 import '../models/models.dart';
+import '../models/payment_models.dart';
 import '../services/travel_api.dart';
 import 'booking_form_page.dart';
 import 'widgets/skeleton_view.dart';
@@ -30,6 +31,7 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
   int _selectedRoomIndex = 0; // 0: Quad, 1: Triple, 2: Double
   int? _selectedGroupIndex;
   bool _isFavorite = false;
+  PaymentInfo? _paymentInfo;
 
   List<Map<String, dynamic>> _getRoomTypes(TravelPackage data) {
     final pricing = data.pricing;
@@ -79,28 +81,54 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
     return buffer.toString().split('').reversed.join('');
   }
 
-  final List<Map<String, dynamic>> _faqs = [
-    {
-      'question': 'Apakah bisa bayar dengan cicilan?',
-      'answer':
-          'Bisa, bayar DP Rp 10.000.000 saat pemesanan, sisanya dapat dicicil hingga 30 hari sebelum keberangkatan.',
-    },
-    {
-      'question': 'Bagaimana jika keberangkatan ditunda?',
-      'answer':
-          'Jadwal keberangkatan dapat dialihkan ke rombongan berikutnya tanpa biaya penalti sesuai ketentuan Doa Ibu Travel.',
-    },
-    {
-      'question': 'Kapan jadwal manasik dilaksanakan?',
-      'answer':
-          'Manasik intensif dilaksanakan 2 kali di hotel transit dan secara daring 2 minggu sebelum jadwal keberangkatan.',
-    },
-  ];
+  List<Map<String, dynamic>> get _faqs {
+    final faqs = <Map<String, dynamic>>[];
+    final info = _paymentInfo;
+    if (info != null && info.showBankOrQris) {
+      final parts = <String>[];
+      if (info.downPayment != null) {
+        parts.add('DP Rp ${_formatNumber(info.downPayment!.amountPerPerson.toDouble())} per orang');
+      }
+      if (info.installment.hasNote) {
+        parts.add(info.installment.note!);
+      }
+      if (parts.isNotEmpty) {
+        faqs.add({
+          'question': 'Bagaimana ketentuan DP dan cicilan?',
+          'answer': '${parts.join(' · ')}. Ketentuan resmi mengikuti informasi pembayaran dari admin Travel Doa Ibu.',
+        });
+      }
+    }
+    faqs.addAll([
+      {
+        'question': 'Bagaimana jika keberangkatan ditunda?',
+        'answer':
+            'Jadwal keberangkatan dapat dialihkan ke rombongan berikutnya tanpa biaya penalti sesuai ketentuan Doa Ibu Travel.',
+      },
+      {
+        'question': 'Kapan jadwal manasik dilaksanakan?',
+        'answer':
+            'Manasik intensif dilaksanakan 2 kali di hotel transit dan secara daring 2 minggu sebelum jadwal keberangkatan.',
+      },
+    ]);
+    return faqs;
+  }
+
+  Future<void> _loadPaymentInfo() async {
+    try {
+      final info = await widget.api.paymentInfo();
+      if (!mounted) return;
+      setState(() => _paymentInfo = info);
+    } catch (_) {
+      // DP/cicilan yang tidak dapat dimuat tidak diganti angka karangan.
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _detailFuture = widget.api.package(widget.package.slug).catchError((_) => widget.package);
+    _loadPaymentInfo();
   }
 
   @override

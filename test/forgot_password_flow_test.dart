@@ -40,7 +40,7 @@ void main() {
         expect(body['otp'], '123456');
         return http.Response(
           jsonEncode({
-            'reset_token': 'secret_token_abc_123',
+            'reset_token': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
             'expires_in': 900,
           }),
           200,
@@ -50,7 +50,7 @@ void main() {
 
       final api = TravelApi(ApiClient(httpClient: mock, baseUrl: 'http://test/api/v1'));
       final token = await api.verifyPasswordResetOtp(email: 'zara@traveldoaibu.test', otp: '123456');
-      expect(token, 'secret_token_abc_123');
+      expect(token, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
     });
 
     test('resetPassword memanggil /auth/password/reset dengan reset_token dan password baru', () async {
@@ -58,7 +58,7 @@ void main() {
         expect(request.url.path, endsWith('/auth/password/reset'));
         final body = jsonDecode(request.body) as Map<String, dynamic>;
         expect(body['email'], 'zara@traveldoaibu.test');
-        expect(body['reset_token'], 'secret_token_abc_123');
+        expect(body['reset_token'], 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
         expect(body['password'], 'NewPassword123!');
         expect(body['password_confirmation'], 'NewPassword123!');
         return http.Response(
@@ -71,7 +71,7 @@ void main() {
       final api = TravelApi(ApiClient(httpClient: mock, baseUrl: 'http://test/api/v1'));
       final message = await api.resetPassword(
         email: 'zara@traveldoaibu.test',
-        resetToken: 'secret_token_abc_123',
+        resetToken: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         password: 'NewPassword123!',
         passwordConfirmation: 'NewPassword123!',
       );
@@ -98,7 +98,7 @@ void main() {
         }
         if (request.url.path.endsWith('/auth/password/verify-otp')) {
           return http.Response(
-            jsonEncode({'reset_token': 'verified_token_xyz', 'expires_in': 900}),
+            jsonEncode({'reset_token': 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'expires_in': 900}),
             200,
             headers: {'content-type': 'application/json'},
           );
