@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../core/api_client.dart';
 import '../../models/assistant_models.dart';
 import '../../models/models.dart';
 import '../../models/muthawwif_contact_info.dart';
@@ -9,10 +9,10 @@ import '../../services/assistant_api.dart';
 import '../../services/travel_api.dart';
 import '../../services/whatsapp_contact_service.dart';
 import 'assistant_controller.dart';
+import 'assistant_tokens.dart';
 
-/// Lima saran awal dari frame Figma 669:1069 (dibaca visual via LUCIFER,
-/// 13 Des 2026). Urutan dan redaksi disalin apa adanya; perubahan desain
-/// wajib memperbarui daftar ini.
+/// Lima saran awal dari frame Figma 669:1069 / S1. Urutan dan redaksi disalin
+/// apa adanya dari `reference_spec.json`; jangan mengarang saran baru.
 const List<String> kAssistantSuggestions = <String>[
   'Dokumen apa saja yang diperlukan?',
   'Apa saja yang termasuk dalam paket Umrah?',
@@ -39,22 +39,31 @@ Future<void> showAssistantPanel(
   );
 }
 
-class _Bubble {
-  _Bubble.user(this.text)
+class _ChatMessage {
+  const _ChatMessage.user(this.text)
       : fromUser = true,
         tone = null,
+        cards = const [],
+        showCta = false;
+
+  const _ChatMessage.assistant(
+    this.text, {
+    this.tone,
+    this.showCta = false,
+  })  : fromUser = false,
         cards = const [];
-  _Bubble.assistant(this.text, {this.tone})
-      : fromUser = false,
-        cards = const [];
-  _Bubble.cards(this.cards)
+
+  const _ChatMessage.cards(this.cards)
       : fromUser = false,
         tone = null,
-        text = '';
+        text = '',
+        showCta = false;
+
   final String text;
   final bool fromUser;
   final AssistantStatus? tone;
   final List<TravelPackage> cards;
+  final bool showCta;
 }
 
 class AssistantPanel extends StatefulWidget {
@@ -73,32 +82,54 @@ class AssistantPanel extends StatefulWidget {
   State<AssistantPanel> createState() => _AssistantPanelState();
 }
 
-class _AssistantPanelState extends State<AssistantPanel> {
+class _AssistantPanelState extends State<AssistantPanel>
+    with WidgetsBindingObserver {
   late final AssistantController _controller =
       AssistantController(AssistantApi(widget.api.client));
   final TextEditingController _input = TextEditingController();
   final ScrollController _scroll = ScrollController();
-  final List<_Bubble> _messages = [];
+  final FocusNode _inputFocus = FocusNode();
+  final List<_ChatMessage> _messages = [];
+  final Set<String> _asked = {};
+
   String? _contactNote;
   int _cardSeq = 0;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _inputFocus.addListener(_onFocusChanged);
+  }
+
+  void _onFocusChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _inputFocus.removeListener(_onFocusChanged);
+    _inputFocus.dispose();
     _controller.dispose();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
+  @override
+  void didChangeMetrics() {
+    // Keyboard muncul/hilang: jaga pesan terakhir tetap terlihat.
+    _scrollDown();
+  }
+
   Future<void> _send([String? preset]) async {
     final text = (preset ?? _input.text).trim();
     if (text.isEmpty || _controller.isBusy) return;
     _input.clear();
-    // Pertanyaan baru membatalkan pemuatan kartu dari jawaban sebelumnya,
-    // supaya kartu lama tidak muncul setelah bubble yang lebih baru.
-    _cardSeq++;
+    _asked.add(text);
     setState(() {
-      _messages.add(_Bubble.user(text));
+      _messages.add(_ChatMessage.user(text));
       _contactNote = null;
     });
     _scrollDown();
@@ -107,37 +138,27 @@ class _AssistantPanelState extends State<AssistantPanel> {
     final reply = _controller.reply;
     setState(() {
       if (reply != null && reply.hasAnswer) {
-        _messages.add(_Bubble.assistant(reply.answer!));
+        _messages.add(_ChatMessage.assistant(
+          reply.answer!,
+          showCta: widget.onViewPackages != null &&
+              reply.sources.any((s) => s.isPackage),
+        ));
       } else if (_controller.state == AssistantChatState.error) {
-        _messages.add(_Bubble.assistant(
+        _messages.add(_ChatMessage.assistant(
           _controller.errorMessage ?? 'Jawaban belum diterima.',
           tone: AssistantStatus.unavailable,
         ));
       } else if (reply != null) {
-        final tone = _fallbackTone(reply);
-        final fallback = _statusText(tone);
-        _messages.add(_Bubble.assistant(
+        _messages.add(_ChatMessage.assistant(
           reply.message?.trim().isNotEmpty == true
               ? reply.message!.trim()
-              : fallback.isNotEmpty
-                  ? fallback
-                  : 'Jawaban belum diterima. Coba lagi.',
-          tone: tone,
+              : _statusText(reply.status),
+          tone: reply.status,
         ));
       }
     });
     _scrollDown();
     if (reply != null && reply.hasAnswer) await _loadCards(reply);
-  }
-
-  /// `answered` tanpa teks jawaban adalah payload cacat: tampilkan sebagai
-  /// tidak tersedia, bukan bubble kosong dan bukan eskalasi.
-  AssistantStatus _fallbackTone(AssistantReply reply) {
-    if (_controller.state == AssistantChatState.unavailable &&
-        !reply.hasAnswer) {
-      return AssistantStatus.unavailable;
-    }
-    return reply.status;
   }
 
   /// Kartu paket hanya dari katalog resmi: sumber `package-<id>` dipetakan ke
@@ -147,9 +168,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     for (final s in reply.sources) {
       if (!s.isPackage) continue;
       final m = RegExp(r'^package-(\d+)$').firstMatch((s.id ?? '').trim());
-      if (m == null) continue;
-      final id = int.tryParse(m.group(1)!);
-      if (id != null) ids.add(id);
+      if (m != null) ids.add(int.parse(m.group(1)!));
     }
     if (ids.isEmpty) return;
     final seq = ++_cardSeq;
@@ -163,7 +182,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     final matched = all.where((p) => ids.contains(p.id)).toList();
     if (matched.isEmpty) return;
     setState(() {
-      _messages.add(_Bubble.cards(matched));
+      _messages.add(_ChatMessage.cards(matched));
     });
     _scrollDown();
   }
@@ -181,14 +200,19 @@ class _AssistantPanelState extends State<AssistantPanel> {
     }
   }
 
-  void _scrollDown() {
+  void _scrollDown({bool animate = true}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scroll.hasClients) return;
-      _scroll.animateTo(
-        _scroll.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-      );
+      if (!mounted || !_scroll.hasClients) return;
+      final target = _scroll.position.maxScrollExtent;
+      if (animate && _scroll.position.pixels < target) {
+        _scroll.animateTo(
+          target,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      } else {
+        _scroll.jumpTo(target);
+      }
     });
   }
 
@@ -200,12 +224,6 @@ class _AssistantPanelState extends State<AssistantPanel> {
     MuthawwifContactInfo? info;
     try {
       info = await service.fetch();
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => _contactNote = e.statusCode == 401
-          ? 'Sesi Anda berakhir. Silakan masuk kembali.'
-          : 'Kontak muthawwif belum bisa dimuat. Periksa koneksi lalu coba lagi.');
-      return;
     } catch (_) {
       info = null;
     }
@@ -226,213 +244,851 @@ class _AssistantPanelState extends State<AssistantPanel> {
         : 'WhatsApp tidak bisa dibuka di perangkat ini.');
   }
 
+  bool get _canEscalate =>
+      _controller.reply?.canEscalate == true ||
+      _controller.state == AssistantChatState.unavailable;
+
+  List<String> get _followUps {
+    if (_messages.isEmpty) return const [];
+    final used = <String>{..._asked};
+    return kAssistantSuggestions.where((s) => !used.contains(s)).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Eskalasi HANYA saat backend menyatakan status yang sah untuk itu
-    // (unknown/out_of_scope/unavailable) dan meminta escalation:true.
-    // Bukan karena error HTTP, timeout, status tak dikenal, atau jawaban kosong.
-    final canEscalate = _controller.reply?.canEscalate == true;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     return Scaffold(
-      backgroundColor: const Color(0xFFFFF8EC),
-      resizeToAvoidBottomInset: true,
-      body: Stack(
-        children: [
-          SafeArea(
-            child: Column(
+      backgroundColor: AssistantTokens.bg,
+      // Tinggi diatur manual supaya composer tidak dobel dengan safe-area.
+      resizeToAvoidBottomInset: false,
+      body: Padding(
+        padding: EdgeInsets.only(bottom: keyboard),
+        child: Column(
           children: [
             _header(),
-            const Divider(height: 1),
-            Expanded(
-              child: _messages.isEmpty
-                  ? _emptyState()
-                  : ListView.builder(
-                      controller: _scroll,
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                      itemCount: _messages.length + (_controller.isBusy ? 1 : 0),
-                      itemBuilder: (context, i) {
-                        if (i == _messages.length) return _typing();
-                        return _bubble(_messages[i]);
-                      },
-                    ),
-            ),
-            if (_showPackageCta) _packageBar(),
-            if (canEscalate) _whatsAppBar(),
-            _composer(),
+            Expanded(child: _body()),
+            if (_followUps.isNotEmpty) _followUpRow(),
+            _composer(keyboardOpen: keyboard > 0),
           ],
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _header() {
-    final name = widget.userName?.trim();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 14, 8, 12),
-      child: Row(
-        children: [
-          const CircleAvatar(radius: 18, child: Icon(Icons.support_agent, size: 20)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return Container(
+      key: const ValueKey('assistant-header'),
+      color: AssistantTokens.gold,
+      child: SafeArea(
+        bottom: false,
+        child: SizedBox(
+          height: AssistantTokens.headerHeight,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 12, 0),
+            child: Row(
               children: [
-                const Text('Asisten AI Doa Ibu',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                Row(
-                  children: [
-                    Container(width: 7, height: 7, decoration: const BoxDecoration(color: Color(0xFF34A853), shape: BoxShape.circle)),
-                    const SizedBox(width: 5),
-                    Text(
-                      name == null || name.isEmpty ? 'Online' : 'Online · $name',
-                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                    ),
-                  ],
+                _headerAvatar(),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        AssistantTokens.headerTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: AssistantTokens.titleSize,
+                          fontWeight: FontWeight.w700,
+                          color: AssistantTokens.ink,
+                          height: 1.2,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: const BoxDecoration(
+                              color: AssistantTokens.online,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Online',
+                            style: TextStyle(
+                              fontSize: AssistantTokens.statusSize,
+                              color: AssistantTokens.ink.withValues(alpha: 0.75),
+                              height: 1.2,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                _RoundHeaderButton(
+                  tooltip: 'Kembali',
+                  icon: Icons.arrow_back_ios_new_rounded,
+                  onPressed: () => Navigator.of(context).maybePop(),
+                ),
+                const SizedBox(width: 4),
+                _RoundHeaderButton(
+                  tooltip: 'Tutup',
+                  icon: Icons.close_rounded,
+                  onPressed: () => Navigator.of(context).maybePop(),
                 ),
               ],
             ),
           ),
-          IconButton(
-            tooltip: 'Tutup',
-            onPressed: () => Navigator.of(context).maybePop(),
-            icon: const Icon(Icons.close),
+        ),
+      ),
+    );
+  }
+
+  Widget _headerAvatar() {
+    return Container(
+      width: AssistantTokens.headerAvatar,
+      height: AssistantTokens.headerAvatar,
+      decoration: const BoxDecoration(
+        color: AssistantTokens.surface,
+        shape: BoxShape.circle,
+      ),
+      alignment: Alignment.center,
+      child: ClipOval(
+        child: Image.asset(
+          AssistantTokens.avatarAsset,
+          width: 40,
+          height: 40,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => const Icon(
+            Icons.support_agent,
+            size: 22,
+            color: AssistantTokens.ink,
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _body() {
+    final empty = _messages.isEmpty;
+    final rows = <Widget>[
+      _dateChip(),
+      if (empty) ...[
+        const SizedBox(height: 14),
+        _assistantRow(
+          bubble: _AssistantBubble(
+            children: _richText(_greeting(), AssistantTokens.bodyStyle),
+          ),
+        ),
+        const SizedBox(height: 22),
+        Padding(
+          padding: const EdgeInsets.only(left: 36),
+          child: Text(
+            AssistantTokens.suggestionsLabel,
+            style: const TextStyle(
+              fontSize: 12,
+              color: AssistantTokens.dateText,
+              height: 1.3,
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Padding(
+          padding: const EdgeInsets.only(left: 36),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final s in kAssistantSuggestions) ...[
+                _SuggestionChip(
+                  label: s,
+                  onTap: () => _send(s),
+                  multiline: true,
+                ),
+                const SizedBox(height: 8),
+              ],
+            ],
+          ),
+        ),
+      ] else ...[
+        for (var i = 0; i < _messages.length; i++) ...[
+          if (i > 0)
+            SizedBox(
+              height: _messages[i].fromUser != _messages[i - 1].fromUser
+                  ? 16
+                  : 10,
+            ),
+          _message(_messages[i]),
+        ],
+        if (_controller.isBusy) ...[
+          const SizedBox(height: 16),
+          _typingRow(),
+        ],
+        if (_canEscalate) ...[
+          const SizedBox(height: 12),
+          _escalation(),
+        ],
+      ],
+    ];
+
+    return Container(
+      color: AssistantTokens.surface,
+      child: SelectionArea(
+        child: ListView(
+          controller: _scroll,
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          children: rows,
+        ),
+      ),
+    );
+  }
+
+  String _greeting() {
+    final name = widget.userName?.trim();
+    final who = (name == null || name.isEmpty) ? '' : ', $name';
+    return "Assalamu'alaikum$who! Saya Asisten AI Doa Ibu. Ada yang bisa saya "
+        'bantu seputar paket perjalanan Anda?';
+  }
+
+  Widget _dateChip() {
+    return Center(
+      child: Container(
+        key: const ValueKey('assistant-date'),
+        height: 22,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: AssistantTokens.surface,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: AssistantTokens.border),
+        ),
+        child: const Text(
+          AssistantTokens.dateSeparator,
+          style: TextStyle(
+            fontSize: 11,
+            color: AssistantTokens.dateText,
+            height: 1.2,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _message(_ChatMessage m) {
+    if (m.cards.isNotEmpty) return _cardList(m.cards);
+    if (m.fromUser) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: Container(
+          key: const ValueKey('assistant-user-bubble'),
+          constraints: const BoxConstraints(
+            maxWidth: AssistantTokens.bubbleMaxWidth,
+          ),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AssistantTokens.bubbleHPad,
+            vertical: AssistantTokens.bubbleVPad,
+          ),
+          decoration: BoxDecoration(
+            color: AssistantTokens.gold,
+            borderRadius: AssistantTokens.bubbleCorners(fromUser: true),
+          ),
+          child: Text.rich(
+            TextSpan(
+              children: _inlineSpans(m.text, AssistantTokens.bodyStyle),
+            ),
+          ),
+        ),
+      );
+    }
+    return _assistantRow(
+      bubble: _AssistantBubble(
+        width: m.showCta ? AssistantTokens.bubbleMaxWidth : null,
+        children: [
+          ..._richText(m.text, AssistantTokens.bodyStyle),
+          if (m.showCta) ...[
+            const SizedBox(height: 12),
+            _InlineCta(
+              label: AssistantTokens.packageCta,
+              onTap: () {
+                Navigator.of(context).maybePop();
+                widget.onViewPackages?.call();
+              },
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _emptyState() {
-    return ListView(
-      padding: const EdgeInsets.all(20),
+  Widget _assistantRow({required Widget bubble}) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          widget.userName?.trim().isNotEmpty == true
-              ? 'Assalamualaikum, ${widget.userName!.trim()}. Ada yang bisa dibantu?'
-              : 'Ada yang bisa dibantu?',
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Tanyakan seputar manasik, doa, jadwal, hotel, atau paket. Jangan kirim dokumen pribadi (paspor/NIK) ke asisten.',
-          style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700),
-        ),
-        if (kAssistantSuggestions.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          const Text('Pertanyaan yang sering ditanyakan',
-              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF6F7170))),
-          const SizedBox(height: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final s in kAssistantSuggestions)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: OutlinedButton(
-                    onPressed: () => _send(s),
-                    style: OutlinedButton.styleFrom(
-                      alignment: Alignment.centerLeft,
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    ),
-                    child: Text(s, softWrap: true),
-                  ),
-                ),
-            ],
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: ClipOval(
+            child: Image.asset(
+              AssistantTokens.avatarAsset,
+              width: AssistantTokens.msgAvatar,
+              height: AssistantTokens.msgAvatar,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => const SizedBox(
+                width: AssistantTokens.msgAvatar,
+                height: AssistantTokens.msgAvatar,
+              ),
+            ),
           ),
-        ],
+        ),
+        const SizedBox(width: AssistantTokens.msgAvatarGap),
+        Flexible(child: bubble),
       ],
     );
   }
 
-  Widget _bubble(_Bubble m) {
-    if (m.cards.isNotEmpty) return _cardList(m.cards);
-    final isUser = m.fromUser;
-    final errorTone = m.tone == AssistantStatus.unavailable;
-    return Align(
-      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        constraints: const BoxConstraints(maxWidth: 520),
-        decoration: BoxDecoration(
-          color: isUser
-              ? const Color(0xFF0E75BB)
-              : errorTone
-                  ? const Color(0xFFFFF3E0)
-                  : const Color(0xFFF2F5F7),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: SelectableText(
-          m.text,
-          style: TextStyle(
-            fontSize: 13.5,
-            height: 1.4,
-            color: isUser ? Colors.white : const Color(0xFF1F1F1F),
+  Widget _typingRow() {
+    return Row(
+      key: const ValueKey('assistant-typing'),
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        ClipOval(
+          child: Image.asset(
+            AssistantTokens.avatarAsset,
+            width: AssistantTokens.msgAvatar,
+            height: AssistantTokens.msgAvatar,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => const SizedBox(
+              width: AssistantTokens.msgAvatar,
+              height: AssistantTokens.msgAvatar,
+            ),
           ),
         ),
-      ),
+        const SizedBox(width: AssistantTokens.msgAvatarGap),
+        const _TypingDots(),
+        const SizedBox(width: 10),
+        const Flexible(
+          child: Text(
+            AssistantTokens.typingLabel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: AssistantTokens.smallTextSize,
+              color: AssistantTokens.secondary,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
   Widget _cardList(List<TravelPackage> cards) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final p in cards) _packageCard(p),
-      ],
+    return Padding(
+      padding: const EdgeInsets.only(left: 36),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final p in cards) ...[
+            _PackageCardView(package: p, onTap: widget.onViewPackages),
+            const SizedBox(height: 8),
+          ],
+        ],
+      ),
     );
   }
 
-  Widget _packageCard(TravelPackage p) {
+  Widget _escalation() {
+    return Padding(
+      padding: const EdgeInsets.only(left: 36),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 44,
+            child: Material(
+              color: AssistantTokens.surface,
+              borderRadius: BorderRadius.circular(AssistantTokens.chipRadius),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(AssistantTokens.chipRadius),
+                onTap: _openWhatsApp,
+                child: Container(
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(
+                      AssistantTokens.chipRadius,
+                    ),
+                    border: Border.all(
+                      color: AssistantTokens.gold,
+                      width: 1.2,
+                    ),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.chat_bubble_outline_rounded,
+                        size: 16,
+                        color: AssistantTokens.ink,
+                      ),
+                      SizedBox(width: 8),
+                      Text(
+                        'Hubungi Muthawwif via WhatsApp',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AssistantTokens.ink,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (_contactNote != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 4, right: 4),
+              child: Text(
+                _contactNote!,
+                style: const TextStyle(
+                  fontSize: AssistantTokens.smallTextSize,
+                  color: AssistantTokens.dateText,
+                  height: 1.35,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _followUpRow() {
+    final items = _followUps;
     return Container(
-      margin: const EdgeInsets.symmetric(vertical: 6),
+      color: AssistantTokens.surface,
+      height: 40,
+      margin: const EdgeInsets.only(top: 4),
+      child: ListView.separated(
+        key: const ValueKey('assistant-followups'),
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, i) => _SuggestionChip(
+          label: items[i],
+          onTap: () => _send(items[i]),
+        ),
+      ),
+    );
+  }
+
+  Widget _composer({required bool keyboardOpen}) {
+    final canSend = _input.text.trim().isNotEmpty && !_controller.isBusy;
+    final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+    final bottom = keyboardOpen ? 8.0 : (safeBottom > 0 ? safeBottom : 12.0);
+    return Container(
+      color: AssistantTokens.bg,
+      padding: EdgeInsets.fromLTRB(16, 6, 16, bottom),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Container(
+              constraints: const BoxConstraints(
+                minHeight: AssistantTokens.inputHeight,
+                maxHeight: 132,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              decoration: BoxDecoration(
+                color: AssistantTokens.surface,
+                borderRadius: BorderRadius.circular(
+                  AssistantTokens.inputHeight / 2,
+                ),
+                border: Border.all(
+                  color: _inputFocus.hasFocus
+                      ? AssistantTokens.gold
+                      : AssistantTokens.border,
+                  width: _inputFocus.hasFocus ? 1.4 : 1,
+                ),
+              ),
+              child: TextField(
+                key: const ValueKey('assistant-input'),
+                controller: _input,
+                focusNode: _inputFocus,
+                minLines: 1,
+                maxLines: 4,
+                inputFormatters: [
+                  LengthLimitingTextInputFormatter(AssistantApi.maxMessageLength),
+                ],
+                textInputAction: TextInputAction.newline,
+                onChanged: (_) => setState(() {}),
+                style: AssistantTokens.bodyStyle.copyWith(fontSize: 14),
+                cursorColor: AssistantTokens.ink,
+                decoration: InputDecoration.collapsed(
+                  hintText: AssistantTokens.placeholder,
+                  hintStyle: const TextStyle(
+                    fontSize: 14,
+                    color: AssistantTokens.secondary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            key: const ValueKey('assistant-send'),
+            width: AssistantTokens.sendSize,
+            height: AssistantTokens.sendSize,
+            decoration: const BoxDecoration(
+              color: AssistantTokens.gold,
+              shape: BoxShape.circle,
+            ),
+            child: IconButton(
+              tooltip: 'Kirim',
+              onPressed: canSend ? () => _send() : null,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(
+                width: AssistantTokens.sendSize,
+                height: AssistantTokens.sendSize,
+              ),
+              icon: const Icon(
+                Icons.send_rounded,
+                size: 20,
+                color: AssistantTokens.ink,
+              ),
+              disabledColor: AssistantTokens.ink,
+              color: AssistantTokens.ink,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Bubble putih asisten dengan border tipis dan sudut kiri-atas lebih rapat.
+class _AssistantBubble extends StatelessWidget {
+  const _AssistantBubble({required this.children, this.width});
+
+  final List<Widget> children;
+  final double? width;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width,
+      constraints: BoxConstraints(
+        maxWidth: AssistantTokens.bubbleMaxWidth,
+        minWidth: width ?? 0,
+      ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AssistantTokens.bubbleHPad,
+        vertical: AssistantTokens.bubbleVPad,
+      ),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE3E8EC)),
+        color: AssistantTokens.surface,
+        borderRadius: AssistantTokens.bubbleCorners(fromUser: false),
+        border: Border.all(color: AssistantTokens.border),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: children,
+      ),
+    );
+  }
+}
+
+/// CTA emas di dalam bubble jawaban (S4, S5).
+class _InlineCta extends StatelessWidget {
+  const _InlineCta({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 34,
+      width: double.infinity,
+      child: Material(
+        color: AssistantTokens.gold,
+        borderRadius: BorderRadius.circular(17),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(17),
+          onTap: onTap,
+          child: Center(
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AssistantTokens.ink,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Chip saran: putih, border emas 1.2, radius 16, ikon sparkle #8A6A3A.
+class _SuggestionChip extends StatelessWidget {
+  const _SuggestionChip({
+    required this.label,
+    required this.onTap,
+    this.multiline = false,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final bool multiline;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AssistantTokens.surface,
+      borderRadius: BorderRadius.circular(AssistantTokens.chipRadius),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AssistantTokens.chipRadius),
+        onTap: onTap,
+        child: Container(
+          key: ValueKey('assistant-chip-$label'),
+          height: multiline ? null : AssistantTokens.chipHeight,
+          constraints: const BoxConstraints(minHeight: AssistantTokens.chipHeight),
+          padding: multiline
+              ? const EdgeInsets.symmetric(horizontal: 14, vertical: 7)
+              : const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AssistantTokens.chipRadius),
+            border: Border.all(color: AssistantTokens.gold, width: 1.2),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment:
+                multiline ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+            children: [
+              Padding(
+                padding: EdgeInsets.only(top: multiline ? 2 : 0),
+                child: const Icon(
+                  Icons.auto_awesome,
+                  size: 13,
+                  color: AssistantTokens.sparkle,
+                ),
+              ),
+              const SizedBox(width: 7),
+              if (multiline)
+                Flexible(child: Text(label, style: AssistantTokens.chipStyle))
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 260),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AssistantTokens.chipStyle,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tiga titik typing: 8 px, opacity 1 / .65 / .35 sesuai S2. Animasi hanya
+/// berjalan saat aplikasi foreground supaya tidak ada ticker abadi.
+class _TypingDots extends StatefulWidget {
+  const _TypingDots();
+
+  @override
+  State<_TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<_TypingDots>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+  bool _foreground = false;
+
+  static const List<double> _base = [1, 0.65, 0.35];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _foreground = WidgetsBinding.instance.lifecycleState ==
+        AppLifecycleState.resumed;
+    if (_foreground) _pulse.repeat(reverse: true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final foreground = state == AppLifecycleState.resumed;
+    if (foreground == _foreground) return;
+    _foreground = foreground;
+    if (foreground) {
+      _pulse.repeat(reverse: true);
+    } else {
+      _pulse.stop();
+      _pulse.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 36,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: BoxDecoration(
+        color: AssistantTokens.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AssistantTokens.border),
+      ),
+      child: AnimatedBuilder(
+        animation: _pulse,
+        builder: (context, _) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < 3; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              _dot((_base[i] - 0.35 * _pulse.value).clamp(0.2, 1)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _dot(double opacity) => Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(
+          color: AssistantTokens.sparkle.withValues(alpha: opacity),
+          shape: BoxShape.circle,
+        ),
+      );
+}
+
+class _RoundHeaderButton extends StatelessWidget {
+  const _RoundHeaderButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.white.withValues(alpha: 0.55),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onPressed,
+          child: SizedBox(
+            width: 34,
+            height: 34,
+            child: Icon(icon, size: 16, color: AssistantTokens.ink),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PackageCardView extends StatelessWidget {
+  const _PackageCardView({required this.package, this.onTap});
+
+  final TravelPackage package;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(
+        maxWidth: AssistantTokens.bubbleMaxWidth,
+      ),
+      decoration: BoxDecoration(
+        color: AssistantTokens.surface,
+        borderRadius: BorderRadius.circular(AssistantTokens.bubbleRadius),
+        border: Border.all(color: AssistantTokens.border),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: widget.onViewPackages,
+        onTap: onTap,
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (p.image != null && p.image!.isNotEmpty)
+            if (package.image != null && package.image!.isNotEmpty)
               Image.network(
-                p.image!,
-                width: 84,
-                height: 84,
+                package.image!,
+                width: 72,
+                height: 72,
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) =>
-                    const SizedBox(width: 84, height: 84),
+                errorBuilder: (_, _, _) => const SizedBox(
+                  width: 72,
+                  height: 72,
+                ),
               ),
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.all(10),
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(p.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 13, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 4),
+                    Text(
+                      package.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AssistantTokens.ink,
+                        height: 1.3,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
                     Text(
                       [
-                        if (p.duration != null && p.duration!.isNotEmpty)
-                          p.duration!,
-                        p.formattedPrice,
+                        if (package.duration != null &&
+                            package.duration!.isNotEmpty)
+                          package.duration!,
+                        package.formattedPrice,
                       ].join(' · '),
-                      style: TextStyle(
-                          fontSize: 11.5, color: Colors.grey.shade700),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AssistantTokens.dateText,
+                        height: 1.3,
+                      ),
                     ),
-                    const SizedBox(height: 4),
-                    const Text('Lihat Paket Umrah',
-                        style: TextStyle(
-                            fontSize: 11.5,
-                            color: Color(0xFF0E75BB),
-                            fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 3),
+                    const Text(
+                      'Lihat detail paket',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: AssistantTokens.sparkle,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -442,119 +1098,83 @@ class _AssistantPanelState extends State<AssistantPanel> {
       ),
     );
   }
+}
 
-  Widget _typing() {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF2F5F7),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(
-              width: 12,
-              height: 12,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-            const SizedBox(width: 10),
-            const Text('Asisten AI sedang mengetik...',
-                style: TextStyle(fontSize: 12.5)),
-          ],
-        ),
-      ),
-    );
+List<Widget> _richText(String text, TextStyle base) {
+  final blocks = <Widget>[];
+  for (final raw in text.split('\n')) {
+    final line = raw.trimRight();
+    if (line.trim().isEmpty) {
+      blocks.add(const _Gap());
+      continue;
+    }
+    final bullet = RegExp(r'^\s*[-•*]\s+').firstMatch(line);
+    if (bullet != null) {
+      blocks.add(_bulletRow(line.substring(bullet.end), base));
+    } else {
+      blocks.add(
+        Text.rich(TextSpan(children: _inlineSpans(line, base))),
+      );
+    }
   }
-
-  bool get _showPackageCta {
-    final reply = _controller.reply;
-    return reply != null &&
-        reply.hasAnswer &&
-        widget.onViewPackages != null &&
-        reply.sources.any((s) => s.isPackage);
+  // Buang jarak kosong di awal/akhir jawaban (jangan sentuh baris checklist).
+  while (blocks.isNotEmpty && blocks.first is _Gap) {
+    blocks.removeAt(0);
   }
-
-  Widget _packageBar() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: SizedBox(
-        width: double.infinity,
-        child: FilledButton.tonalIcon(
-          onPressed: () {
-            Navigator.of(context).maybePop();
-            widget.onViewPackages?.call();
-          },
-          icon: const Icon(Icons.travel_explore, size: 18),
-          label: const Text('Lihat Paket Umrah'),
-        ),
-      ),
-    );
+  while (blocks.isNotEmpty && blocks.last is _Gap) {
+    blocks.removeLast();
   }
+  return blocks;
+}
 
-  Widget _whatsAppBar() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          OutlinedButton.icon(
-            onPressed: _openWhatsApp,
-            icon: const Icon(Icons.chat, size: 18),
-            label: const Text('Hubungi Muthawwif via WhatsApp'),
+/// Penanda jarak antar-paragraf; dibedakan dari baris checklist saat merapikan
+/// blok kosong di awal/akhir jawaban.
+class _Gap extends StatelessWidget {
+  const _Gap();
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(height: 8);
+}
+
+Widget _bulletRow(String text, TextStyle base) {
+  // Baris checklist setinggi 19 px seperti SVG, tetapi boleh tumbuh bila teks
+  // panjang supaya tidak terpotong di layar sempit.
+  return ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 19),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 14,
+          height: 14,
+          margin: const EdgeInsets.only(top: 2.4),
+          decoration: const BoxDecoration(
+            color: AssistantTokens.checkCircle,
+            shape: BoxShape.circle,
           ),
-          if (_contactNote != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(_contactNote!,
-                  style: TextStyle(fontSize: 11.5, color: Colors.grey.shade700)),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _composer() {
-    final canSend = _input.text.trim().isNotEmpty && !_controller.isBusy;
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _input,
-                minLines: 1,
-                maxLines: 4,
-                maxLength: 1000,
-                textInputAction: TextInputAction.newline,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  hintText: 'Tulis pertanyaan Anda...',
-                  counterText: '',
-                  isDense: true,
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            IconButton.filled(
-              tooltip: 'Kirim',
-              onPressed: canSend ? () => _send() : null,
-              icon: const Icon(Icons.send, size: 20),
-            ),
-          ],
+          child: const Icon(
+            Icons.check_rounded,
+            size: 10,
+            color: AssistantTokens.sparkle,
+          ),
         ),
-      ),
-    );
+        const SizedBox(width: 8),
+        Expanded(child: Text.rich(TextSpan(children: _inlineSpans(text, base)))),
+      ],
+    ),
+  );
+}
+
+/// `**teks**` menjadi bold (S5 menebalkan angka durasi).
+List<InlineSpan> _inlineSpans(String text, TextStyle base) {
+  final spans = <InlineSpan>[];
+  final parts = text.split('**');
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i].isEmpty) continue;
+    spans.add(TextSpan(
+      text: parts[i],
+      style: i.isOdd ? base.copyWith(fontWeight: FontWeight.w700) : base,
+    ));
   }
+  return spans;
 }
