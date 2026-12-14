@@ -261,13 +261,6 @@ class _AssistantPanelState extends State<AssistantPanel> {
           ],
             ),
           ),
-          Positioned(
-            right: 12,
-            bottom: 110,
-            child: IgnorePointer(
-              child: Image.asset('assets/images/mascot_floating.png', height: 96),
-            ),
-          ),
         ],
       ),
     );
