@@ -2,8 +2,13 @@
 //
 // Dipakai untuk mengambil tangkapan layar S1-S7 di perangkat nyata tanpa
 // backend: `flutter run -t tool/qa_main.dart --dart-define=QA_SCREEN=chat`.
+// Mode `--dart-define=QA_SCREEN=cycle` memaksa S1-S7 berurutan (S2 menahan
+// request agar indikator mengetik terlihat, S4/S5 menampilkan CTA, S7K
+// memfokuskan input agar keyboard sistem muncul). Tiap state siap ditandai
+// lewat logcat `QA_READY:S<n>`.
 // Semua jawaban di bawah adalah fixture visual dari reference_spec.json,
 // bukan kebijakan perjalanan resmi.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -18,6 +23,9 @@ import 'package:mobile_project_doa_ibu/ui/assistant/assistant_panel.dart';
 import 'package:mobile_project_doa_ibu/ui/widgets/responsive_shell.dart';
 
 const String _screen = String.fromEnvironment('QA_SCREEN', defaultValue: 'home');
+
+/// State aktif untuk fixture (dibaca handler MockClient di bawah).
+String _activeState = 'S1';
 
 const String _documentsAnswer =
     'Tergantung jenis perjalanan:\n'
@@ -62,7 +70,11 @@ TravelApi _fixtureApi() {
   final client = MockClient((request) async {
     final path = request.url.path;
     if (path.contains('/assistant/chat')) {
-      await Future<void>.delayed(const Duration(milliseconds: 1800));
+      if (_activeState == 'S2') {
+        // Tahan request agar indikator "sedang mengetik" bisa difoto.
+        return Completer<http.Response>().future;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 400));
       final raw = jsonDecode(request.body) as Map<String, dynamic>;
       final text = (raw['message'] as String? ?? '').toLowerCase();
       if (text.contains('dokumen')) {
@@ -111,19 +123,11 @@ TravelApi _fixtureApi() {
       });
     }
     if (path.contains('/packages')) {
+      // Frame S4/S5 hanya menampilkan CTA di dalam bubble; kartu katalog
+      // tambahan tidak ada di referensi, jadi katalog fixture dikosongkan.
       return _json({
-        'data': [
-          {
-            'id': 13,
-            'name': 'Paket Umrah 9 Hari',
-            'slug': 'paket-umrah-9-hari',
-            'formatted_price': 'Rp 32.500.000',
-            'duration': '9 Hari',
-            'excerpt': 'Umrah nyaman bersama mutawif berpengalaman.',
-            'category': {'id': 1, 'name': 'Umrah', 'slug': 'umrah'},
-          }
-        ],
-        'meta': {'current_page': 1, 'last_page': 1, 'total': 1},
+        'data': [],
+        'meta': {'current_page': 1, 'last_page': 1, 'total': 0},
       });
     }
     if (path.contains('muthawwif/contact')) {
@@ -145,9 +149,138 @@ void main() {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       builder: ResponsiveShell.builder,
-      home: _screen == 'chat'
-          ? AssistantPanel(api: api, userName: 'Zara')
-          : MainScreen(api: api),
+      home: _screen == 'cycle'
+          ? const _QaCycle()
+          : _screen == 'chat'
+              ? AssistantPanel(
+                  api: api,
+                  userName: 'Zara',
+                  onViewPackages: () {},
+                )
+              : MainScreen(api: api),
     ),
   );
+}
+
+/// Memaksa S1-S7 pada widget AssistantPanel yang sama dengan aplikasi.
+/// State dinaikkan tiap 14 detik; `QA_READY:<state>` dicetak agar host bisa
+/// menjadwalkan `screencap`.
+class _QaCycle extends StatefulWidget {
+  const _QaCycle();
+
+  @override
+  State<_QaCycle> createState() => _QaCycleState();
+}
+
+class _QaCycleState extends State<_QaCycle> {
+  static const List<String> _states = [
+    'S1',
+    'S2',
+    'S3',
+    'S4',
+    'S5',
+    'S6',
+    'S7',
+    'S7K',
+  ];
+  int _gen = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_run());
+  }
+
+  Future<void> _run() async {
+    for (var i = 0; i < _states.length; i++) {
+      final state = _states[i];
+      if (!mounted) return;
+      _activeState = state;
+      setState(() {
+        _gen++;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      if (!mounted) return;
+      _drive(state);
+      await Future<void>.delayed(
+        Duration(milliseconds: state == 'S7K' ? 2600 : 1600),
+      );
+      if (!mounted) return;
+      debugPrint('QA_READY:$state');
+      await Future<void>.delayed(const Duration(seconds: 14));
+    }
+  }
+
+  void _drive(String state) {
+    switch (state) {
+      case 'S2':
+      case 'S3':
+        _tapSuggestion(kAssistantSuggestions[0]);
+        break;
+      case 'S4':
+        _tapSuggestion(kAssistantSuggestions[1]);
+        break;
+      case 'S5':
+        _tapSuggestion(kAssistantSuggestions[2]);
+        break;
+      case 'S6':
+        _tapSuggestion(kAssistantSuggestions[3]);
+        break;
+      case 'S7':
+        _tapSuggestion(kAssistantSuggestions[4]);
+        break;
+      case 'S7K':
+        _tapSuggestion(kAssistantSuggestions[4]);
+        _focusInputAfter();
+        break;
+    }
+  }
+
+  void _focusInputAfter() {
+    Future<void>.delayed(const Duration(milliseconds: 1300), () {
+      final el = _findByKey('assistant-input');
+      final w = el?.widget;
+      if (w is TextField) w.focusNode?.requestFocus();
+    });
+  }
+
+  Element? _findByKey(String key) {
+    Element? found;
+    void visit(Element e) {
+      if (found != null) return;
+      final k = e.widget.key;
+      if (k is ValueKey<String> && k.value == key) {
+        found = e;
+        return;
+      }
+      e.visitChildren(visit);
+    }
+
+    final root = WidgetsBinding.instance.rootElement;
+    if (root != null) visit(root);
+    return found;
+  }
+
+  void _tapSuggestion(String label) {
+    final el = _findByKey('assistant-chip-$label');
+    if (el == null) return;
+    el.visitAncestorElements((ancestor) {
+      final w = ancestor.widget;
+      if (w is InkWell && w.onTap != null) {
+        w.onTap!();
+        return false;
+      }
+      return true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AssistantPanel(
+      key: ValueKey('qa-panel-$_gen'),
+      api: _fixtureApi(),
+      userName: 'Zara',
+      onViewPackages: () {},
+    );
+  }
 }

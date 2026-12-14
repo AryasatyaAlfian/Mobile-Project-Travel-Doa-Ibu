@@ -300,7 +300,7 @@ class _AssistantPanelState extends State<AssistantPanel>
         child: SizedBox(
           height: AssistantTokens.headerHeight,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 12, 0),
+            padding: const EdgeInsets.fromLTRB(32, 0, 28, 0),
             child: Row(
               children: [
                 _headerAvatar(),
@@ -452,11 +452,11 @@ class _AssistantPanelState extends State<AssistantPanel>
     ];
 
     return Container(
-      color: AssistantTokens.surface,
+      color: AssistantTokens.bg,
       child: SelectionArea(
         child: ListView(
           controller: _scroll,
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          padding: const EdgeInsets.fromLTRB(24, 14, 24, 18),
           children: rows,
         ),
       ),
@@ -682,13 +682,13 @@ class _AssistantPanelState extends State<AssistantPanel>
   Widget _followUpRow() {
     final items = _followUps;
     return Container(
-      color: AssistantTokens.surface,
+      color: AssistantTokens.bg,
       height: 40,
       margin: const EdgeInsets.only(top: 4),
       child: ListView.separated(
         key: const ValueKey('assistant-followups'),
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
         itemCount: items.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, i) => _SuggestionChip(
@@ -705,7 +705,7 @@ class _AssistantPanelState extends State<AssistantPanel>
     final bottom = keyboardOpen ? 8.0 : (safeBottom > 0 ? safeBottom : 12.0);
     return Container(
       color: AssistantTokens.bg,
-      padding: EdgeInsets.fromLTRB(16, 6, 16, bottom),
+      padding: EdgeInsets.fromLTRB(32, 6, 32, bottom),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
