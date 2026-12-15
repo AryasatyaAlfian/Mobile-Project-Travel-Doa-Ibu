@@ -8,7 +8,7 @@ Disusun oleh Hermes (master). Waktu laporan: 09:05 WIB. Deadline: 12:00 WIB.
 |---|---|
 | FE repo | `/home/syahrivalputra/work/mobile-project-travel-doa-ibu` (fork: `syahrivald/Mobile-Project-Travel-Doa-Ibu`) |
 | Branch integrasi | `s4-r7` → di-push sebagai `fork/s4-next` |
-| Commit | `bfc8e8a` (merge W1–W4, W-WIRE, W-FE2, matriks QA) |
+| Commit | `d055876` (merge W1–W4, W-WIRE, W-FE2, matriks QA, Custom Tab) |
 | PR | #10 `AryasatyaAlfian/Mobile-Project-Travel-Doa-Ibu` (head fork `s4-next`) |
 | Upstream FE | `4732f1b` (sudah di-merge) |
 | BE | `syahrivald/Project-travel-doa-ibu` @ `c833373` (deployment Pi `~/doa-ibuu`, web `doaibu.sangcakapuniverse.my.id`) |
@@ -17,11 +17,12 @@ Disusun oleh Hermes (master). Waktu laporan: 09:05 WIB. Deadline: 12:00 WIB.
 
 ## 2. APK
 
-- URL: https://gofile.io/d/nWMv7Bom
+- URL: https://gofile.io/d/31bch2Uv
 - Ukuran: 165.879.070 B
-- SHA-256: `1d76169742cce6d665344b5d09d783cb955952646055821ee6d33898b4b371f9`
+- SHA-256: `41276e3fd5c879462f2b06bc2403f9d194fede3cebd0f296eb5c2b3a3a5027cb`
 - Sertifikat SHA-1: `005ff25f69defa332eb1628ea156ee513f2b4eb4` (`00:5F:F2:5F:69:DE:FA:33:2E:B1:62:8E:A1:56:EE:51:3F:2B:4E:B4`) — `apksigner verify --print-certs`
-- Sumber: `bfc8e8a` (LUCIFER `C:\Users\syahr\protein-r7-int2`)
+- Sumber: `d055876` (LUCIFER `C:\Users\syahr\protein-r7-int2`)
+- Scan rahasia: `strings` APK untuk `SB-Mid-server|sk-or-v1|MIDTRANS_SERVER_KEY` → 0 match
 
 ## 3. Hasil tes
 
@@ -58,3 +59,11 @@ Disusun oleh Hermes (master). Waktu laporan: 09:05 WIB. Deadline: 12:00 WIB.
 - `docs/r7/HASIL_TEST_R7.md`
 - `docs/sprint4/device/` (screenshot visual sebelumnya; skor SSIM < 90%)
 - PR #10: https://github.com/AryasatyaAlfian/Mobile-Project-Travel-Doa-Ibu/pull/10
+
+
+## 7. Matriks v2 (`docs/r7/QA_MATRIX_R7_FINAL_v2.md`, commit bfc8e8a)
+
+PASS 24 · PARTIAL 30 · FAIL 1 · BLOCKED 9 · NOT TESTED 7 (71 baris).
+- FAIL tersisa: **BUILD-01** (APK default URL produksi + `usesCleartextTraffic` + keystore di repo — catatan keamanan, bukan kegagalan fungsi).
+- MT-02 dinaikkan ke PARTIAL → kini Custom Tab (`LaunchMode.inAppBrowserView`, commit d055876); belum diuji di perangkat.
+- Semua PASS berbasis unit/widget/audit kode; baris perangkat tetap BLOCKED.
