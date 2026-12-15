@@ -10,6 +10,7 @@ import '../core/api_client.dart';
 import '../core/smooth_page_route.dart';
 import '../core/storage/app_storage.dart';
 import '../models/models.dart';
+import '../models/payment_models.dart';
 import '../models/ticket_order.dart';
 import '../services/midtrans_redirect.dart';
 import '../services/travel_api.dart';
@@ -52,6 +53,9 @@ class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
   bool _needsSignIn = false;
   String? _loadedAccountKey;
   int _loadSeq = 0;
+  final Map<String, String> _onlineSyncNotices = {};
+  final Map<String, OnlinePayment> _syncedOnlinePayments = {};
+  final Set<String> _onlineSyncInFlight = {};
 
   static const Color _gold = Color(0xFFECC485);
   static const Color _ink = Color(0xFF1F1F1F);
@@ -101,6 +105,9 @@ class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
       _cancellingTicketId = null;
       _loadedAccountKey = null;
       _loadError = null;
+      _onlineSyncNotices.clear();
+      _syncedOnlinePayments.clear();
+      _onlineSyncInFlight.clear();
     });
     if (_hasSession) {
       _loadTickets();
@@ -126,7 +133,7 @@ class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
     await _loadTickets();
   }
 
-  Future<void> _loadTickets() async {
+  Future<void> _loadTickets({bool syncOnlinePayments = true}) async {
     final seq = ++_loadSeq;
     if (!_hasSession) {
       if (mounted) {
@@ -139,6 +146,9 @@ class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
           _isLoading = false;
           _loadError = null;
           _loadedAccountKey = null;
+          _onlineSyncNotices.clear();
+          _syncedOnlinePayments.clear();
+          _onlineSyncInFlight.clear();
         });
       }
       return;
@@ -156,6 +166,9 @@ class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
           _completedTickets = [];
           _selectedTicket = null;
           _openedFromTicketPage = false;
+          _onlineSyncNotices.clear();
+          _syncedOnlinePayments.clear();
+          _onlineSyncInFlight.clear();
         }
       });
     }
@@ -211,6 +224,123 @@ class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
         setState(() => _isLoading = false);
       }
     }
+    if (!syncOnlinePayments) return;
+    if (!mounted || seq != _loadSeq || _loadError != null || !_hasSession) {
+      return;
+    }
+    await _syncOpenOnlinePayments();
+  }
+
+  String _onlineOrderId(Map<String, dynamic>? open) {
+    if (open == null) return '';
+    final raw = open['order_id'];
+    return raw == null ? '' : '$raw'.trim();
+  }
+
+  OnlinePayment? _effectiveOnlinePayment(TicketOrder ticket) {
+    final raw = ticket.openOnlinePayment;
+    if (raw == null) return null;
+    final orderId = _onlineOrderId(raw);
+    if (orderId.isNotEmpty) {
+      final synced = _syncedOnlinePayments[orderId];
+      if (synced != null) return synced;
+    }
+    try {
+      return OnlinePayment.fromJson(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _syncOpenOnlinePayments({String? onlyOrderId}) async {
+    final api = widget.api;
+    if (api == null || !_hasSession) return;
+    final accountKey = _accountKey!;
+    final entries = <String, OnlinePayment>{};
+    final tickets = <TicketOrder>[
+      ..._activeTickets,
+      ..._completedTickets,
+      ?_selectedTicket,
+    ];
+    for (final ticket in tickets) {
+      final raw = ticket.openOnlinePayment;
+      if (raw == null) continue;
+      final orderId = _onlineOrderId(raw);
+      if (orderId.isEmpty) continue;
+      if (onlyOrderId != null && orderId != onlyOrderId) continue;
+      if (entries.containsKey(orderId)) continue;
+      try {
+        entries[orderId] = OnlinePayment.fromJson(raw);
+      } catch (_) {
+        // Bentuk data tidak dikenal: biarkan tampilan memakai data terakhir.
+      }
+    }
+    var needsReload = false;
+    for (final entry in entries.entries) {
+      final orderId = entry.key;
+      if (_onlineSyncInFlight.contains(orderId)) continue;
+      _onlineSyncInFlight.add(orderId);
+      try {
+        final result = await api.syncOnlinePayment(orderId);
+        if (!mounted || _accountKey != accountKey) return;
+        if (!result.synced) {
+          setState(() {
+            _onlineSyncNotices[orderId] = result.statusNotice.isNotEmpty
+                ? result.statusNotice
+                : 'Status terbaru belum dapat diperiksa';
+          });
+          continue;
+        }
+        setState(() {
+          _onlineSyncNotices.remove(orderId);
+          _syncedOnlinePayments[orderId] = result.payment;
+        });
+        if (result.payment.isFinal ||
+            result.payment.status != entry.value.status) {
+          needsReload = true;
+        }
+      } on OnlinePaymentException catch (error) {
+        if (error.kind == OnlinePaymentErrorKind.staleAccount) continue;
+        if (!mounted || _accountKey != accountKey) return;
+        setState(() {
+          _onlineSyncNotices[orderId] = 'Status terbaru belum dapat diperiksa';
+        });
+      } on ApiException catch (_) {
+        if (!mounted || _accountKey != accountKey) return;
+        setState(() {
+          _onlineSyncNotices[orderId] = 'Status terbaru belum dapat diperiksa';
+        });
+      } catch (_) {
+        if (!mounted || _accountKey != accountKey) return;
+        setState(() {
+          _onlineSyncNotices[orderId] = 'Status terbaru belum dapat diperiksa';
+        });
+      } finally {
+        _onlineSyncInFlight.remove(orderId);
+      }
+    }
+    if (needsReload && mounted && _accountKey == accountKey) {
+      await _loadTickets(syncOnlinePayments: false);
+    }
+  }
+
+  Future<void> _retryOnlineSync(String orderId) async {
+    await _syncOpenOnlinePayments(onlyOrderId: orderId);
+  }
+
+  bool _hasActiveOnlineSyncNotice() {
+    final tickets = <TicketOrder>[
+      ..._activeTickets,
+      ..._completedTickets,
+      ?_selectedTicket,
+    ];
+    for (final ticket in tickets) {
+      final orderId = _onlineOrderId(ticket.openOnlinePayment);
+      if (orderId.isNotEmpty && _onlineSyncNotices.containsKey(orderId)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   TicketOrder _fromBooking(Map<String, dynamic> booking) {
@@ -516,6 +646,11 @@ class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
     if (!mounted) return;
     if (_loadError != null) {
       _showMessage(_loadError!, backgroundColor: Colors.red.shade700);
+    } else if (_hasActiveOnlineSyncNotice()) {
+      _showMessage(
+        'Status terbaru belum dapat diperiksa',
+        backgroundColor: Colors.orange.shade800,
+      );
     } else {
       _showMessage('Status pesanan diperbarui dari server.');
     }
@@ -583,6 +718,13 @@ class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
       _showMessage('Tidak ada tagihan online yang sedang berjalan.');
       return;
     }
+    final effective = _effectiveOnlinePayment(ticket);
+    if (effective?.isFinal == true) {
+      _showMessage(
+        'Tagihan online ini sudah tidak aktif. Instruksi pembayaran dihentikan.',
+      );
+      return;
+    }
     final isProduction = open['is_production'] == true;
     final url = MidtransRedirect.validate(
       open['redirect_url']?.toString(),
@@ -620,7 +762,8 @@ class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
       );
       return;
     }
-    if (ticket.hasOpenOnlinePayment) {
+    final effectiveOnline = _effectiveOnlinePayment(ticket);
+    if (ticket.hasOpenOnlinePayment && effectiveOnline?.isFinal != true) {
       _continueOnlinePayment(ticket);
       return;
     }
@@ -2010,6 +2153,12 @@ class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
   }
 
   Widget _buildPaymentCard(TicketOrder ticket) {
+    final onlinePayment = _effectiveOnlinePayment(ticket);
+    final onlineOrderId = _onlineOrderId(ticket.openOnlinePayment);
+    final onlineFinal = onlinePayment?.isFinal ?? false;
+    final onlineNotice = onlineOrderId.isEmpty
+        ? null
+        : _onlineSyncNotices[onlineOrderId];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2116,34 +2265,114 @@ class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
                 const Divider(height: 20, thickness: 0.8),
                 _buildDetailRow('Sisa tagihan', ticket.remainingFormatted),
               ],
-              if (ticket.hasOpenOnlinePayment) ...[
+              if (onlinePayment != null) ...[
                 const Divider(height: 20, thickness: 0.8),
-                Text(
-                  'Masih ada tagihan online yang berjalan. Selesaikan pembayaran atau tunggu kedaluwarsa sebelum membatalkan pesanan.',
-                  style: GoogleFonts.poppins(
-                    fontSize: 11,
-                    height: 1.4,
-                    color: const Color(0xFF856404),
-                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Pembayaran online',
+                      style: GoogleFonts.poppins(
+                        fontSize: 12,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                    Flexible(
+                      child: Text(
+                        onlinePayment.displayStatusLabel,
+                        key: const Key('payment-online-status'),
+                        textAlign: TextAlign.right,
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: onlineFinal
+                              ? Colors.grey.shade700
+                              : const Color(0xFF856404),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
+                if (onlineFinal) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Instruksi pembayaran dihentikan karena tagihan online sudah final.',
+                    key: const Key('payment-online-final-note'),
+                    style: GoogleFonts.poppins(
+                      fontSize: 11,
+                      height: 1.4,
+                      color: const Color(0xFF6B6B6B),
+                    ),
+                  ),
+                ] else ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Masih ada tagihan online yang berjalan. Selesaikan pembayaran atau tunggu kedaluwarsa sebelum membatalkan pesanan.',
+                    style: GoogleFonts.poppins(
+                      fontSize: 11,
+                      height: 1.4,
+                      color: const Color(0xFF856404),
+                    ),
+                  ),
+                  if (onlinePayment.detailRows.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    for (var i = 0; i < onlinePayment.detailRows.length; i++)
+                      _onlineDetailRow(i, onlinePayment.detailRows[i]),
+                  ],
+                ],
+                if (onlineNotice != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    key: const Key('payment-sync-notice'),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF3D6),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE0A800)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          onlineNotice,
+                          style: GoogleFonts.poppins(
+                            fontSize: 12,
+                            color: const Color(0xFF7A5200),
+                          ),
+                        ),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton(
+                            key: const Key('payment-sync-retry'),
+                            onPressed: () => _retryOnlineSync(onlineOrderId),
+                            child: const Text('Cek Lagi'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
               if (widget.api != null && ticket.backendBookingId != null) ...[
                 const SizedBox(height: 14),
-                if (!ticket.isCancelled && ticket.paymentStatus != 'paid')
+                if (!ticket.isCancelled && ticket.paymentStatus != 'paid' && !onlineFinal)
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
-                      onPressed: ticket.hasOpenOnlinePayment
+                      key: const Key('payment-action-button'),
+                      onPressed:
+                          ticket.hasOpenOnlinePayment && !onlineFinal
                           ? () => _continueOnlinePayment(ticket)
                           : () => _showPaymentProofDialog(ticket),
                       icon: const Icon(Icons.payment_outlined),
-                      label: Text(_paymentActionLabel(ticket)),
+                      label: Text(_paymentActionLabel(ticket, onlineFinal: onlineFinal)),
                     ),
                   ),
                 const SizedBox(height: 8),
                 SizedBox(
                   width: double.infinity,
                   child: TextButton.icon(
+                    key: const Key('payment-check-status'),
                     onPressed: _checkOrderStatus,
                     icon: const Icon(Icons.refresh_rounded),
                     label: const Text('Cek Status'),
@@ -2157,8 +2386,57 @@ class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
     );
   }
 
-  String _paymentActionLabel(TicketOrder ticket) {
-    if (ticket.hasOpenOnlinePayment) return 'Lanjutkan pembayaran';
+  Widget _onlineDetailRow(int index, OnlinePaymentDetailRow row) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  row.label,
+                  style: GoogleFonts.poppins(
+                    fontSize: 11,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+                Text(
+                  row.value,
+                  key: Key('payment-detail-value-$index'),
+                  style: GoogleFonts.poppins(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: _ink,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            key: Key('payment-detail-copy-$index'),
+            tooltip: 'Salin ${row.label}',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.copy_rounded, size: 18),
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: row.value));
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('${row.label} disalin.')),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _paymentActionLabel(TicketOrder ticket, {bool onlineFinal = false}) {
+    if (ticket.hasOpenOnlinePayment && !onlineFinal) {
+      return 'Lanjutkan pembayaran';
+    }
     if (ticket.paymentStatus == 'partially_paid') return 'Lunasi Sisa';
     if (ticket.paymentStatus == 'waiting_verification') return 'Unggah Bukti';
     return 'Bayar / unggah bukti';

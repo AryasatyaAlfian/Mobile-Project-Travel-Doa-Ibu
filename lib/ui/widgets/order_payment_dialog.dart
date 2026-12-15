@@ -41,6 +41,8 @@ class _OrderPaymentDialogState extends State<OrderPaymentDialog> {
   bool _loading = true;
   bool _busy = false;
   bool _navigating = false;
+  int _downPaymentPerPerson = 0;
+  String _onlinePurpose = 'full';
   String? _loadError;
   String? _historyError;
   String? _actionError;
@@ -63,6 +65,10 @@ class _OrderPaymentDialogState extends State<OrderPaymentDialog> {
       _options = const ManualPaymentOptions.empty();
       _selectedAccount = null;
       _selectedMethod = null;
+      _downPaymentPerPerson = 0;
+      _onlinePurpose = widget.ticket.paymentStatus == 'partially_paid'
+          ? 'remaining'
+          : 'full';
     });
     final Map<String, dynamic> info;
     try {
@@ -99,6 +105,11 @@ class _OrderPaymentDialogState extends State<OrderPaymentDialog> {
     }
     if (!mounted) return;
     final options = ManualPaymentOptions.fromMap(info);
+    final rawDp = info['down_payment'];
+    final rawDpPerPerson = rawDp is Map ? rawDp['amount_per_person'] : null;
+    final dpPerPerson = rawDpPerPerson is num && rawDpPerPerson > 0
+        ? rawDpPerPerson.toInt()
+        : 0;
     String? selected;
     if (historyError == null && !history.any((e) => e.isPending)) {
       if (options.onlinePaymentAvailable) {
@@ -117,6 +128,7 @@ class _OrderPaymentDialogState extends State<OrderPaymentDialog> {
           ? null
           : options.bankAccounts.first;
       _selectedMethod = selected;
+      _downPaymentPerPerson = dpPerPerson;
       _loading = false;
     });
   }
@@ -127,6 +139,41 @@ class _OrderPaymentDialogState extends State<OrderPaymentDialog> {
 
   bool get _blocked =>
       _hasPendingHistory || _historyError != null || _loadError != null;
+
+  /// Nominal DP = min(sisa, DP per orang x peserta), hanya dari server.
+  /// Ditawarkan bila DP nyata (> 0) dan belum ada pembayaran terverifikasi.
+  int? get _dpPreview {
+    if (_downPaymentPerPerson <= 0) return null;
+    final remaining = widget.ticket.amountDue;
+    if (remaining == null || remaining <= 0) return null;
+    final paid = widget.ticket.paidAmount ?? 0;
+    if (paid > 0) return null;
+    final status = widget.ticket.paymentStatus;
+    if (status == 'partially_paid' ||
+        status == 'paid' ||
+        status == 'waiting_verification' ||
+        widget.ticket.isCancelled) {
+      return null;
+    }
+    final participants = widget.ticket.participantCount ?? 1;
+    if (participants <= 0) return null;
+    return PaymentAmountRules.dpPreviewAmount(
+      remainingAmount: remaining.round(),
+      dpPerPerson: _downPaymentPerPerson,
+      participants: participants,
+      paidAmount: paid.round(),
+      canPay: true,
+    );
+  }
+
+  bool get _canChooseOnlinePurpose =>
+      widget.ticket.paymentStatus != 'partially_paid' && _dpPreview != null;
+
+  String get _effectiveOnlinePurpose {
+    if (widget.ticket.paymentStatus == 'partially_paid') return 'remaining';
+    if (_dpPreview != null && _onlinePurpose == 'dp') return 'dp';
+    return 'full';
+  }
 
   Future<void> _startOnlinePayment() async {
     final bookingId = widget.ticket.backendBookingId;
@@ -142,9 +189,7 @@ class _OrderPaymentDialogState extends State<OrderPaymentDialog> {
     try {
       final payment = await widget.api.startOnlinePayment(
         bookingId,
-        purpose: widget.ticket.paymentStatus == 'partially_paid'
-            ? 'remaining'
-            : 'full',
+        purpose: _effectiveOnlinePurpose,
       );
       final rawUrl = payment['redirect_url'] as String?;
       final url = rawUrl == null ? null : Uri.tryParse(rawUrl.trim());
@@ -477,6 +522,46 @@ class _OrderPaymentDialogState extends State<OrderPaymentDialog> {
                 }),
         ),
       );
+      if (!blocked &&
+          _selectedMethod == 'online' &&
+          _canChooseOnlinePurpose) {
+        final dpAmount = _dpPreview!;
+        children.add(const SizedBox(height: 2));
+        children.add(
+          Text(
+            'Pilih jenis pembayaran online',
+            style: GoogleFonts.poppins(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        );
+        children.add(
+          _purposeOption(
+            value: 'full',
+            title: 'Bayar Lunas · ${formatRupiah(_dueAmount)}',
+            subtitle: 'Bayar seluruh sisa tagihan',
+          ),
+        );
+        children.add(
+          _purposeOption(
+            value: 'dp',
+            title: 'Bayar DP · ${formatRupiah(dpAmount)}',
+            subtitle:
+                'DP ${formatRupiah(_downPaymentPerPerson)} x ${widget.ticket.participantCount ?? 1} peserta',
+          ),
+        );
+      } else if (!blocked &&
+          _selectedMethod == 'online' &&
+          widget.ticket.paymentStatus == 'partially_paid') {
+        children.add(const SizedBox(height: 6));
+        children.add(
+          Text(
+            'Pelunasan sisa tagihan: ${formatRupiah(_dueAmount)}',
+            style: GoogleFonts.poppins(fontSize: 11),
+          ),
+        );
+      }
     }
 
     if (options.qrisConfigured) {
@@ -628,6 +713,74 @@ class _OrderPaymentDialogState extends State<OrderPaymentDialog> {
       child: Text(
         text,
         style: GoogleFonts.poppins(fontSize: 12, color: color),
+      ),
+    );
+  }
+
+  Widget _purposeOption({
+    required String value,
+    required String title,
+    required String subtitle,
+  }) {
+    final selected = _onlinePurpose == value;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Material(
+        color: selected ? _selected : Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          key: Key('payment-purpose-$value'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: _busy
+              ? null
+              : () => setState(() {
+                  _onlinePurpose = value;
+                  _actionError = null;
+                }),
+          child: Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: selected ? _gold : Colors.black12,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  selected
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                  size: 20,
+                  color: selected ? _ink : Colors.black38,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: _ink,
+                        ),
+                      ),
+                      Text(
+                        subtitle,
+                        style: GoogleFonts.poppins(
+                          fontSize: 11,
+                          color: Colors.black54,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
