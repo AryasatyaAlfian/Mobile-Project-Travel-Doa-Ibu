@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'api_config.dart';
+import 'auth_session.dart';
 import 'storage/app_storage.dart';
 
 /// Error dari API. [errors] berisi pesan validasi per field (HTTP 422).
@@ -159,15 +160,28 @@ class ApiClient {
     }
 
     final dynamic decoded = response.body.isEmpty ? <String, dynamic>{} : jsonDecode(response.body);
-    final body = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{'data': decoded};
-    if (response.statusCode >= 200 && response.statusCode < 300) return body;
+    final processed = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{'data': decoded};
+    if (response.statusCode >= 200 && response.statusCode < 300) return processed;
 
     final errors = <String, List<String>>{};
-    if (body['errors'] is Map) {
-      (body['errors'] as Map).forEach((key, value) => errors['$key'] = (value as List).map((e) => '$e').toList(),
+    if (processed['errors'] is Map) {
+      (processed['errors'] as Map).forEach((key, value) => errors['$key'] = (value as List).map((e) => '$e').toList(),
       );
     }
-    throw ApiException(body['message'] as String? ?? 'Gagal mengunggah berkas (${response.statusCode}).', statusCode: response.statusCode, errors: errors,
+    final rawCode = processed['code'] ?? processed['error_code'] ?? processed['error'];
+    final errorCode = rawCode is String ? rawCode : rawCode?.toString();
+    final message = processed['message'] as String? ?? 'Gagal mengunggah berkas (${response.statusCode}).';
+    _handleAccountInactiveIfNeeded(
+      statusCode: response.statusCode,
+      errorCode: errorCode,
+      message: message,
+    );
+    throw ApiException(
+      message,
+      statusCode: response.statusCode,
+      errors: errors,
+      errorCode: errorCode,
+      data: processed['data'] is Map ? Map<String, dynamic>.from(processed['data'] as Map) : null,
     );
   }
 
@@ -187,6 +201,18 @@ class ApiClient {
     }
     if (response.statusCode >= 200 && response.statusCode < 300) {
       return response.bodyBytes;
+    }
+    if (response.statusCode == 403) {
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          _handleAccountInactiveIfNeeded(
+            statusCode: response.statusCode,
+            errorCode: decoded['code']?.toString() ?? decoded['error']?.toString(),
+            message: decoded['message'] as String? ?? '',
+          );
+        }
+      } catch (_) {}
     }
     throw ApiException('Gagal mengunduh berkas (${response.statusCode}).', statusCode: response.statusCode,
     );
@@ -245,14 +271,34 @@ class ApiClient {
       });
     }
     final rawCode = body['code'] ?? body['error_code'] ?? body['error'];
+    final errorCode = rawCode is String ? rawCode : rawCode?.toString();
+    final message = body['message'] as String? ?? 'Terjadi kesalahan (${response.statusCode}).';
+    _handleAccountInactiveIfNeeded(
+      statusCode: response.statusCode,
+      errorCode: errorCode,
+      message: message,
+    );
     final retryHeader = response.headers['retry-after'];
     throw ApiException(
-      body['message'] as String? ?? 'Terjadi kesalahan (${response.statusCode}).',
+      message,
       statusCode: response.statusCode,
       errors: errors,
-      errorCode: rawCode is String ? rawCode : (rawCode?.toString()),
+      errorCode: errorCode,
       data: body['data'] is Map ? Map<String, dynamic>.from(body['data'] as Map) : null,
       retryAfterSeconds: retryHeader == null ? null : int.tryParse(retryHeader.trim()),
     );
+  }
+
+  /// 403 `account_inactive` berarti admin menonaktifkan akun dan server sudah
+  /// mencabut semua token. Tangani terpusat di sini: akhiri sesi, hapus token
+  /// + seluruh data lokal, dan beri tahu UI agar mengarahkan ke login.
+  void _handleAccountInactiveIfNeeded({
+    required int statusCode,
+    required String? errorCode,
+    required String message,
+  }) {
+    if (statusCode != 403 || errorCode != 'account_inactive') return;
+    token = null;
+    AuthSession.expireAccount(message);
   }
 }

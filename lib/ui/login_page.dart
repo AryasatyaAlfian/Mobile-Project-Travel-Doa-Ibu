@@ -19,11 +19,16 @@ class LoginPage extends StatefulWidget {
     required this.api,
     this.onLoginSuccess,
     this.googleAuth,
+    this.initialMessage,
   });
 
   final TravelApi api;
   final VoidCallback? onLoginSuccess;
   final GoogleAuthService? googleAuth;
+
+  /// Pesan server yang ditampilkan sekali saat halaman dibuka (mis. akun
+  /// dinonaktifkan 403 `account_inactive` yang mengakhiri sesi).
+  final String? initialMessage;
 
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -53,6 +58,18 @@ class _LoginPageState extends State<LoginPage> {
   bool _isGoogleLoading = false;
 
   @override
+  void initState() {
+    super.initState();
+    final message = widget.initialMessage;
+    if (message != null && message.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _showError(message.trim(), textKey: const Key('login-session-notice'));
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
@@ -74,10 +91,14 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   /// Umpan balik kesalahan tampil sebagai snackbar, bukan teks di dalam frame.
-  void _showError(String message) {
+  void _showError(String message, {Key? textKey}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message, style: GoogleFonts.poppins(fontSize: 13)),
+        content: Text(
+          message,
+          key: textKey,
+          style: GoogleFonts.poppins(fontSize: 13),
+        ),
         backgroundColor: _error,
       ),
     );

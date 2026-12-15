@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'core/api_config.dart';
 import 'core/app_colors.dart';
 import 'core/app_theme.dart';
+import 'core/auth_session.dart';
 import 'core/breakpoints.dart';
 import 'core/storage/app_storage.dart';
 import 'models/models.dart';
@@ -12,6 +13,7 @@ import 'services/travel_api.dart';
 import 'ui/admin_shell_page.dart';
 import 'ui/homepage_jemaah.dart';
 import 'ui/initial_landing_page.dart';
+import 'ui/login_page.dart';
 import 'ui/maps_page.dart';
 import 'ui/muthawwif_shell_page.dart';
 import 'ui/package_detail_page.dart';
@@ -76,16 +78,20 @@ class RootNavigation extends StatefulWidget {
 class _RootNavigationState extends State<RootNavigation> {
   late bool _hasEnteredApp;
   bool _isRestoringSession = false;
+  String? _sessionNotice;
 
   @override
   void initState() {
     super.initState();
     TravelApi.userNotifier.addListener(_onUserChanged);
+    AuthSession.loginNotice.addListener(_onAuthNotice);
 
+    _sessionNotice = AuthSession.loginNotice.value;
     final hasToken = widget.api.client.token != null && widget.api.client.token!.isNotEmpty;
     _hasEnteredApp = hasToken || widget.api.user != null;
+    if (_sessionNotice != null) _hasEnteredApp = false;
 
-    if (hasToken) {
+    if (hasToken && _sessionNotice == null) {
       if (widget.api.user == null) {
         _isRestoringSession = true;
         widget.api.me().then((user) {
@@ -118,9 +124,24 @@ class _RootNavigationState extends State<RootNavigation> {
     }
   }
 
+  void _onAuthNotice() {
+    final notice = AuthSession.loginNotice.value;
+    if (notice == null || !mounted) return;
+    setState(() {
+      _sessionNotice = notice;
+      _hasEnteredApp = false;
+      _isRestoringSession = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    });
+  }
+
   @override
   void dispose() {
     TravelApi.userNotifier.removeListener(_onUserChanged);
+    AuthSession.loginNotice.removeListener(_onAuthNotice);
     super.dispose();
   }
 
@@ -138,6 +159,21 @@ class _RootNavigationState extends State<RootNavigation> {
     }
 
     if (!_hasEnteredApp) {
+      final notice = _sessionNotice;
+      if (notice != null) {
+        return LoginPage(
+          key: const ValueKey('login_session_expired'),
+          api: widget.api,
+          initialMessage: notice,
+          onLoginSuccess: () {
+            AuthSession.clearNotice();
+            setState(() {
+              _sessionNotice = null;
+              _hasEnteredApp = true;
+            });
+          },
+        );
+      }
       return InitialLandingPage(
         key: const ValueKey('initial_landing_page'),
         api: widget.api,

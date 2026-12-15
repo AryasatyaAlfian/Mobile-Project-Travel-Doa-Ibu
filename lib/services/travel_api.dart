@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../core/api_client.dart';
+import '../core/auth_session.dart';
 import '../core/storage/app_storage.dart';
 import '../models/models.dart';
 import '../models/payment_models.dart';
 import 'assistant_memory.dart';
 import 'midtrans_redirect.dart';
+import 'ticket_service.dart';
 
 /// Status hasil `GET /me/tracker`.
 ///
@@ -120,9 +122,21 @@ class SosCancelOutcome {
 }
 
 class TravelApi {
-  TravelApi([ApiClient? client]) : client = client ?? ApiClient();
+  TravelApi([ApiClient? client]) : client = client ?? ApiClient() {
+    AuthSession.onAccountInactive = _handleAccountInactive;
+  }
 
   final ApiClient client;
+
+  /// 403 `account_inactive` sudah dicatat terpusat oleh [ApiClient]; di sini
+  /// state pengguna di memori ikut dilepas agar tidak ada data akun lama yang
+  /// tertinggal di layar.
+  static void _handleAccountInactive(String message) {
+    _currentUser = null;
+    userNotifier.value = null;
+    AssistantConversationMemory.shared.clearAll();
+    TicketService.instance.clearCache();
+  }
 
   /// Permintaan sinkronisasi status yang sedang berjalan per akun+order.
   final Map<String, Future<OnlinePaymentSync>> _onlinePaymentSyncInFlight = {};
@@ -329,6 +343,7 @@ class TravelApi {
     client.token = json['token'] as String;
     final user = AppUser.fromJson(json['user'] as Map<String, dynamic>);
     currentUser = user;
+    AuthSession.clearNotice();
     await AppStorage.instance.flush();
     return user;
   }
@@ -357,6 +372,7 @@ class TravelApi {
     }
     client.token = token;
     currentUser = user;
+    AuthSession.clearNotice();
     await AppStorage.instance.flush();
     return user;
   }
@@ -393,6 +409,7 @@ class TravelApi {
       } catch (_) {}
     }
     AssistantConversationMemory.shared.clearAll();
+    AuthSession.clearNotice();
   }
 
   // ---- Lupa Password (Terintegrasi REST API /auth/password/*) ----
@@ -1067,11 +1084,10 @@ class TravelApi {
         );
       }
       return data;
-    } on ApiException catch (e) {
-      if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500) {
-        rethrow;
-      }
-      return {};
+    } on ApiException {
+      // Jangan menelan kegagalan sebagai sukses: form harus bisa menampilkan
+      // pesan aman untuk 5xx, timeout, maupun koneksi putus.
+      rethrow;
     }
   }
 

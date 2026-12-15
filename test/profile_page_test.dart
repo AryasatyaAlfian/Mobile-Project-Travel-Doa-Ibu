@@ -10,13 +10,10 @@ import 'package:mobile_project_doa_ibu/models/models.dart';
 import 'package:mobile_project_doa_ibu/services/travel_api.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_account_info_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_bank_transfer_qris_page.dart';
-import 'package:mobile_project_doa_ibu/ui/profile_card_payment_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_change_password_page.dart';
-import 'package:mobile_project_doa_ibu/ui/profile_digital_payment_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_language_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_logout_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_page.dart';
-import 'package:mobile_project_doa_ibu/ui/profile_paypal_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_security_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_settings_page.dart';
 import 'package:mobile_project_doa_ibu/ui/widgets/skeleton_view.dart';
@@ -97,7 +94,7 @@ void main() {
   }
 
   group('ProfilePage Widget Tests', () {
-    testWidgets('menampilkan header, kartu profil inisial asli dinamis, tombol edit, dan 5 menu utama', (tester) async {
+    testWidgets('menampilkan header, kartu profil inisial asli dinamis, tombol edit, dan menu utama tanpa halaman pembayaran tiruan', (tester) async {
       await tester.pumpWidget(
         buildTestableWidget(
           ProfilePage(
@@ -116,12 +113,17 @@ void main() {
       expect(find.text('Informasi Akun'), findsOneWidget);
       expect(find.text('Pengaturan'), findsOneWidget);
       expect(find.text('Keamanan Akun'), findsOneWidget);
-      expect(find.text('Digital Payment'), findsOneWidget);
+      expect(find.text('Pembayaran'), findsOneWidget);
       expect(find.text('Keluar'), findsOneWidget);
+
+      // FE-02: tidak ada lagi titik masuk pembayaran tiruan di profil.
+      expect(find.text('Digital Payment'), findsNothing);
+      expect(find.text('PayPal'), findsNothing);
+      expect(find.text('Kartu Kredit/Debit'), findsNothing);
     },
     );
 
-    testWidgets('membuka halaman Digital Payment saat menu ditekan', (tester,
+    testWidgets('menu Pembayaran hanya membuka informasi transfer bank/QRIS resmi', (tester,
     ) async {
       await tester.pumpWidget(
         buildTestableWidget(
@@ -131,14 +133,17 @@ void main() {
       );
       await tester.pump();
 
-      await tester.tap(find.text('Digital Payment'));
+      await tester.tap(find.byKey(const Key('profile-menu-payment')));
       await tester.pumpAndSettle();
 
-      expect(find.byType(ProfileDigitalPaymentPage), findsOneWidget);
-      expect(find.text('Informasi Pembayaran'), findsOneWidget);
-      expect(find.text('Transfer Bank / QRIS'), findsOneWidget);
+      expect(find.byType(ProfileBankTransferQrisPage), findsOneWidget);
+      expect(find.text('Informasi Pembayaran'), findsWidgets);
+      expect(find.text('Rekening resmi'), findsOneWidget);
+      // Halaman pembayaran tiruan (kartu/PayPal/dompet digital) sudah dihapus.
       expect(find.text('Kartu Kredit/Debit'), findsNothing);
-      expect(find.text('Paypal'), findsNothing);
+      expect(find.text('PayPal'), findsNothing);
+      expect(find.text('Tambah Kartu Baru'), findsNothing);
+      expect(find.text('Hubungkan Akun PayPal'), findsNothing);
     });
 
     testWidgets('menampilkan halaman konfirmasi ProfileLogoutPage saat tombol Keluar ditekan', (tester) async {
@@ -391,58 +396,7 @@ void main() {
     );
   });
 
-  group('ProfilePaymentMethodsPage & Detail Kartu Tests', () {
-    testWidgets('menampilkan metode pembayaran kartu dan navigasi ke Detail Kartu', (tester) async {
-      await tester.pumpWidget(
-        buildTestableWidget(
-          const ProfilePaymentMethodsPage()),
-      );
-      await tester.pump();
-
-      expect(find.text('Pilih Metode Pembayaran'), findsOneWidget);
-      expect(find.text('Visa Card'), findsWidgets);
-      expect(find.text('4000 1234 5678 9012'), findsOneWidget);
-      expect(find.text('Tambah Kartu Baru'), findsOneWidget);
-
-      // Buka detail kartu
-      await tester.ensureVisible(find.text('Lanjutkan Pembayaran'));
-      await tester.tap(find.text('Lanjutkan Pembayaran'));
-      await tester.pumpAndSettle();
-
-      expect(find.byType(ProfileCardDetailPage), findsOneWidget);
-      expect(find.text('Detail Kartu'), findsOneWidget);
-      expect(find.text('Nama Pemilik'), findsOneWidget);
-      expect(find.text('Hapus Kartu'), findsOneWidget);
-      expect(find.text('Edit Kartu'), findsOneWidget);
-    },
-    );
-  });
-
-  group('ProfilePaypalPage & ProfileLogoutPage Tests', () {
-    testWidgets('menampilkan halaman PayPal dan beralih ke sukses', (tester,
-    ) async {
-      await tester.pumpWidget(
-        buildTestableWidget(
-          const ProfilePaypalPage()));
-      await tester.pump();
-
-      expect(find.text('PayPal'), findsOneWidget);
-      expect(find.text('Hubungkan Akun PayPal'), findsNWidgets(2),
-      ); // judul & tombol
-
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Hubungkan Akun PayPal'),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byType(ProfilePaypalSuccessPage), findsOneWidget);
-      expect(find.text('PayPal Terhubung'), findsOneWidget);
-      expect(find.text('Akun PayPal Berhasil\nTerhubung'), findsOneWidget);
-      expect(find.text('Kembali ke Digital Payment'), findsOneWidget);
-
-      await tester.tap(find.text('Kembali ke Digital Payment'));
-      await tester.pumpAndSettle();
-    });
-
+  group('ProfileLogoutPage Tests', () {
     testWidgets('ProfileLogoutPage memproses logout saat tombol Keluar ditekan', (tester) async {
       bool logoutCalled = false;
       await tester.pumpWidget(
