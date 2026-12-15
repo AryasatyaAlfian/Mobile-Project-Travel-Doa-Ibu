@@ -738,7 +738,7 @@ class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
       return;
     }
     try {
-      final opened = await launchUrl(url, mode: LaunchMode.externalApplication);
+      final opened = await launchUrl(url, mode: LaunchMode.inAppBrowserView);
       if (!opened) {
         _showMessage(
           'Halaman pembayaran tidak dapat dibuka.',
@@ -1864,7 +1864,7 @@ class _TicketPageState extends State<TicketPage> with WidgetsBindingObserver {
                 if (uri == null ||
                     !await launchUrl(
                       uri,
-                      mode: LaunchMode.externalApplication,
+                      mode: LaunchMode.inAppBrowserView,
                     )) {
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(

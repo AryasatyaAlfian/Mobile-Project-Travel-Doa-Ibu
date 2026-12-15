@@ -198,7 +198,7 @@ class _OrderPaymentDialogState extends State<OrderPaymentDialog> {
           url.host.isEmpty) {
         throw ApiException('Tautan pembayaran dari server tidak valid.');
       }
-      if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
+      if (!await launchUrl(url, mode: LaunchMode.inAppBrowserView)) {
         throw ApiException('Halaman pembayaran tidak dapat dibuka.');
       }
       if (!mounted) return;
