@@ -6,13 +6,14 @@ import '../core/storage/app_storage.dart';
 import '../models/models.dart';
 import '../services/travel_api.dart';
 import 'profile_account_info_page.dart';
-import 'profile_digital_payment_page.dart';
+import 'profile_bank_transfer_qris_page.dart';
 import 'profile_logout_page.dart';
 import 'profile_security_page.dart';
 import 'profile_settings_page.dart';
 import 'jemaah_services_pages.dart';
 import 'widgets/skeleton_view.dart';
 import 'widgets/floating_nav_metrics.dart';
+import 'sos/sos_pages.dart';
 
 /// Halaman Profil Utama Pengguna (Profile)
 /// Layout 1:1 Presisi Sesuai Figma Prototype Profile:
@@ -443,19 +444,22 @@ class _ProfilePageState extends State<ProfilePage> {
                         },
                       ),
 
-                      // Menu 4: Digital Payment (Khusus Jemaah)
+                      // Menu 4: Informasi Pembayaran manual (Khusus Jemaah).
+                      // Hanya menampilkan rekening/QRIS resmi dari server;
+                      // pembayaran online dimulai dari Detail Order.
                       if (!isStaff)
                         _buildMenuCard(
-                          icon: Icons.credit_card_rounded,
-                          title: 'Digital Payment',
-                          subtitle: 'Kelola kartu dan metode pembayaran',
+                          cardKey: const Key('profile-menu-payment'),
+                          icon: Icons.account_balance_rounded,
+                          title: 'Pembayaran',
+                          subtitle: 'Rekening resmi dan QRIS',
                           onTap: () {
                             Navigator.push(
                               context,
                               SmoothPageRoute(
-                                page: ProfileDigitalPaymentPage(
-                                    api: widget.api,
-                                  ),
+                                page: ProfileBankTransferQrisPage(
+                                  api: widget.api,
+                                ),
                               ),
                             );
                           },
@@ -483,6 +487,16 @@ class _ProfilePageState extends State<ProfilePage> {
                           title: 'Dokumen Saya',
                           subtitle: 'Paspor, KTP, KK, dan pas foto',
                           onTap: () => Navigator.push(context, SmoothPageRoute(page: DocumentsPage(api: widget.api),
+                              ),
+                            ),
+                        ),
+                      if (!isStaff)
+                        _buildMenuCard(
+                          cardKey: const Key('profile-menu-sos-status'),
+                          icon: Icons.health_and_safety_outlined,
+                          title: 'Status SOS Saya',
+                          subtitle: 'Lihat status laporan darurat Anda',
+                          onTap: () => Navigator.push(context, SmoothPageRoute(page: SosStatusPage(api: widget.api),
                               ),
                             ),
                         ),

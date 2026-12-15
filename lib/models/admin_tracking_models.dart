@@ -74,6 +74,44 @@ class GeodesicHelper {
   static double _toDegrees(double radians) => radians * (180.0 / math.pi);
 }
 
+/// Satu baris riwayat penanganan di `handling.updates[]`.
+class SosHandlingUpdate {
+  const SosHandlingUpdate({
+    required this.action,
+    this.fromStatus,
+    this.toStatus,
+    this.note,
+    this.actorId,
+    this.actorName,
+    this.actorRole,
+    this.createdAt,
+  });
+
+  final String action; // acknowledge | resolve | cancel
+  final String? fromStatus;
+  final String? toStatus;
+  final String? note;
+  final int? actorId;
+  final String? actorName;
+  final String? actorRole; // jemaah | muthawwif | admin
+  final DateTime? createdAt;
+
+  factory SosHandlingUpdate.fromJson(Map<String, dynamic> json) {
+    final actor = (json['actor'] as Map?)?.cast<String, dynamic>();
+    final created = json['created_at'];
+    return SosHandlingUpdate(
+      action: (json['action'] as String?) ?? '',
+      fromStatus: json['from_status'] as String?,
+      toStatus: json['to_status'] as String?,
+      note: json['note'] as String?,
+      actorId: (actor?['id'] as num?)?.toInt(),
+      actorName: actor?['name'] as String?,
+      actorRole: actor?['role'] as String?,
+      createdAt: created is String ? DateTime.tryParse(created) : null,
+    );
+  }
+}
+
 /// Representasi data laporan SOS untuk UI Admin (Banner atas & Modal Alert).
 class AdminSosAlert {
   final int id;
@@ -93,6 +131,13 @@ class AdminSosAlert {
   final DateTime? createdAt;
   final String status;
 
+  /// Dari `handling`: dipakai membedakan pembatalan oleh jemaah dari
+  /// penyelesaian oleh petugas (keduanya berstatus `resolved`).
+  final DateTime? acknowledgedAt;
+  final DateTime? resolvedAt;
+  final String? resolvedByRole;
+  final List<SosHandlingUpdate> updates;
+
   const AdminSosAlert({
     required this.id,
     required this.jemaahId,
@@ -107,7 +152,35 @@ class AdminSosAlert {
     this.distanceToMuthawwifMeters,
     this.createdAt,
     required this.status,
+    this.acknowledgedAt,
+    this.resolvedAt,
+    this.resolvedByRole,
+    this.updates = const [],
   });
+
+  /// True bila laporan ditutup lewat aksi `cancel` oleh jemaah pelapor
+  /// (`handling.updates[].action == "cancel"` + aktor role jemaah), BUKAN
+  /// sekadar berstatus `resolved`. Jangan menyamakan resolved petugas dengan
+  /// pembatalan.
+  bool get cancelledByReporter {
+    for (final u in updates) {
+      if (u.action != 'cancel') continue;
+      if (u.actorRole == 'jemaah') return true;
+      final note = (u.note ?? '').toLowerCase();
+      if (u.actorRole == null && note.contains('dibatalkan oleh jemaah')) {
+        return true;
+      }
+    }
+    // Fallback payload lama tanpa updates: resolved_by role jemaah.
+    if (updates.isEmpty && status == 'resolved' && resolvedByRole == 'jemaah') {
+      return true;
+    }
+    return false;
+  }
+
+  /// True bila petugas pernah menanggapi (acknowledged_at / update acknowledge).
+  bool get acknowledgedByOfficer =>
+      acknowledgedAt != null || updates.any((u) => u.action == 'acknowledge');
 
   /// Format keterangan selisih waktu pelaporan ("2 mnt lalu", "Baru saja").
   String get timeAgo {
@@ -131,6 +204,19 @@ class AdminSosAlert {
     final group = json['group'] as Map<String, dynamic>? ?? {};
     final location = json['location'] as Map<String, dynamic>? ?? {};
     final delivery = json['delivery'] as Map<String, dynamic>? ?? {};
+    final handling = (json['handling'] as Map?)?.cast<String, dynamic>() ?? {};
+    final resolvedBy = (handling['resolved_by'] as Map?)?.cast<String, dynamic>();
+    final updates = <SosHandlingUpdate>[];
+    final rawUpdates = handling['updates'];
+    if (rawUpdates is List) {
+      for (final item in rawUpdates) {
+        if (item is Map) {
+          updates.add(SosHandlingUpdate.fromJson(item.cast<String, dynamic>()));
+        }
+      }
+    }
+    DateTime? parseHandlingTime(Object? value) =>
+        value is String ? DateTime.tryParse(value) : null;
 
     final double? lat = location['latitude'] != null ? (location['latitude'] as num).toDouble() : null;
     final double? lon = location['longitude'] != null ? (location['longitude'] as num).toDouble() : null;
@@ -176,6 +262,10 @@ class AdminSosAlert {
       distanceToMuthawwifMeters: dist,
       createdAt: createdAt,
       status: (json['status'] as String?) ?? 'received',
+      acknowledgedAt: parseHandlingTime(handling['acknowledged_at']),
+      resolvedAt: parseHandlingTime(handling['resolved_at']),
+      resolvedByRole: resolvedBy?['role'] as String?,
+      updates: List<SosHandlingUpdate>.unmodifiable(updates),
     );
   }
 }

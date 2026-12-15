@@ -120,7 +120,8 @@ void main() {
       final r = await api.ask('Apa itu ihram?');
       expect(r.status, AssistantStatus.unavailable);
       expect(r.message, 'Layanan AI sedang sibuk.');
-      expect(r.canEscalate, isTrue);
+      // Tanpa payload kontrak (kontak), kode HTTP 503 saja tidak membuka eskalasi.
+      expect(r.canEscalate, isFalse);
     });
 
     test('503 berbadan HTML tetap unavailable dengan pesan fallback', () async {
@@ -130,7 +131,7 @@ void main() {
       final r = await api.ask('Apa itu ihram?');
       expect(r.status, AssistantStatus.unavailable);
       expect(r.message, AssistantReply.unavailableFallback.message);
-      expect(r.canEscalate, isTrue);
+      expect(r.canEscalate, isFalse);
     });
 
     test('payload hanya berisi message — tanpa profil/dokumen/lokasi', () async {

@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:open_filex/open_filex.dart';
@@ -10,12 +9,14 @@ import 'package:path_provider/path_provider.dart';
 import '../core/api_client.dart';
 import '../core/contact_privacy.dart';
 import '../models/muthawwif_models.dart';
+import '../services/document_capture_service.dart';
 import '../services/muthawwif_group_discovery.dart';
 import '../services/muthawwif_group_source.dart';
 import '../services/travel_api.dart';
 import 'admin_maps_page.dart';
 import 'muthawwif/muthawwif_maps_page.dart';
 import 'muthawwif/muthawwif_member_detail_page.dart';
+import 'widgets/document_photo_preview_page.dart';
 
 const Color _gold = Color(0xFFECC485);
 const Color _bg = Color(0xFFFFF8EC);
@@ -476,8 +477,12 @@ class _VisaDeparturePageState extends State<VisaDeparturePage> {
 }
 
 class DocumentsPage extends StatefulWidget {
-  const DocumentsPage({super.key, required this.api});
+  const DocumentsPage({super.key, required this.api, this.capture});
+
   final TravelApi api;
+
+  /// Sumber kamera/berkas yang dapat di-inject pada pengujian.
+  final DocumentCaptureService? capture;
 
   @override
   State<DocumentsPage> createState() => _DocumentsPageState();
@@ -488,6 +493,9 @@ class _DocumentsPageState extends State<DocumentsPage> {
   bool _uploading = false;
   bool _error = false;
   List<Map<String, dynamic>> _documents = const [];
+
+  DocumentCaptureService get _capture =>
+      widget.capture ?? DocumentCaptureService.instance;
 
   @override
   void initState() {
@@ -533,35 +541,183 @@ class _DocumentsPageState extends State<DocumentsPage> {
       ),
     );
     if (type == null || !mounted) return;
-    final picked = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
-      withData: false,
+
+    final source = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: _bg,
+      builder: (context) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text('Pilih Berkas', style: GoogleFonts.poppins(fontWeight: FontWeight.w700, fontSize: 16)),
+          ),
+          ListTile(
+            key: const Key('document-source-camera'),
+            leading: const Icon(Icons.camera_alt_outlined, color: _ink),
+            title: Text('Ambil Foto', style: GoogleFonts.poppins(fontSize: 14)),
+            onTap: () => Navigator.pop(context, 'camera'),
+          ),
+          ListTile(
+            key: const Key('document-source-file'),
+            leading: const Icon(Icons.folder_open_outlined, color: _ink),
+            title: Text('Pilih dari Berkas', style: GoogleFonts.poppins(fontSize: 14)),
+            onTap: () => Navigator.pop(context, 'file'),
+          ),
+        ]),
+      ),
     );
-    final file = picked?.files.single;
-    final path = file?.path;
-    if (path == null || !mounted) return;
-    if ((file!.size) > 10 * 1024 * 1024) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Ukuran berkas maksimal 10 MB.'), backgroundColor: Color(0xFFB91C1C)),
+    if (source == null || !mounted) return;
+
+    if (source == 'camera') {
+      await _captureWithCamera(type);
+      return;
+    }
+
+    CapturedDocument? picked;
+    try {
+      picked = await _capture.pickFile();
+    } catch (_) {
+      if (mounted) {
+        _showUploadSnack('Berkas tidak dapat dipilih. Coba lagi.', error: true);
+      }
+      return;
+    }
+    if (picked == null || !mounted) return;
+    await _validateAndUpload(picked, type);
+  }
+
+  Future<void> _captureWithCamera(String type) async {
+    CameraPermissionOutcome permission;
+    try {
+      permission = await _capture.requestCameraPermission();
+    } catch (_) {
+      if (mounted) {
+        _showUploadSnack('Izin kamera tidak dapat diperiksa. Coba lagi.', error: true);
+      }
+      return;
+    }
+    if (!mounted) return;
+    if (permission == CameraPermissionOutcome.denied) {
+      _showUploadSnack(
+        'Izin kamera diperlukan untuk mengambil foto dokumen. Izinkan kamera lalu coba lagi.',
+        error: true,
       );
+      return;
+    }
+    if (permission == CameraPermissionOutcome.permanentlyDenied) {
+      await _showCameraSettingsDialog();
+      return;
+    }
+
+    CapturedDocument? photo;
+    try {
+      photo = await _capture.capturePhoto();
+    } catch (_) {
+      if (mounted) {
+        _showUploadSnack('Kamera tidak dapat dibuka. Coba lagi.', error: true);
+      }
+      return;
+    }
+    if (!mounted) return;
+    final initialPhoto = photo;
+    if (initialPhoto == null) {
+      _showUploadSnack('Pengambilan foto dibatalkan.');
+      return;
+    }
+
+    final confirmed = await Navigator.of(context).push<CapturedDocument>(
+      MaterialPageRoute(
+        builder: (_) => DocumentPhotoPreviewPage(
+          photo: initialPhoto,
+          capture: _capture,
+          documentTypeLabel: documentTypeLabels[type] ?? 'Dokumen',
+        ),
+      ),
+    );
+    if (confirmed == null || !mounted) return;
+    await _validateAndUpload(confirmed, type);
+  }
+
+  Future<void> _showCameraSettingsDialog() async {
+    final openSettings = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Izin Kamera Diperlukan', style: GoogleFonts.poppins(fontWeight: FontWeight.w700, fontSize: 16)),
+        content: Text(
+          'Kamera untuk aplikasi ini diblokir. Buka pengaturan aplikasi untuk mengizinkan kamera, lalu pilih Ambil Foto lagi.',
+          style: GoogleFonts.poppins(fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Batal', style: GoogleFonts.poppins(fontWeight: FontWeight.w600)),
+          ),
+          FilledButton(
+            key: const Key('camera-open-settings'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('Buka Pengaturan', style: GoogleFonts.poppins(fontWeight: FontWeight.w600)),
+          ),
+        ],
+      ),
+    );
+    if (openSettings == true) {
+      try {
+        await _capture.openAppSettings();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _validateAndUpload(CapturedDocument file, String type) async {
+    if (!mounted) return;
+    if (file.sizeBytes > 10 * 1024 * 1024) {
+      _showUploadSnack('Ukuran berkas maksimal 10 MB.', error: true);
       return;
     }
     setState(() => _uploading = true);
     try {
-      await widget.api.uploadDocument(path, filename: picked!.files.single.name, documentType: type);
+      await widget.api.uploadDocument(file.path, filename: file.name, documentType: type);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Dokumen berhasil diunggah.')));
       await _load();
-    } on ApiException catch (e) {
+    } on ApiException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message), backgroundColor: const Color(0xFFB91C1C)));
-    } catch (e) {
+      _showUploadSnack(_safeUploadError(error), error: true);
+    } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal mengunggah: $e'), backgroundColor: const Color(0xFFB91C1C)));
+      _showUploadSnack('Dokumen gagal diunggah. Periksa koneksi lalu coba lagi.', error: true);
     } finally {
       if (mounted) setState(() => _uploading = false);
     }
+  }
+
+  /// Pesan unggah aman: tidak pernah menampilkan exception mentah/stack trace.
+  String _safeUploadError(ApiException error) {
+    if (error.statusCode == 401 || error.statusCode == 403) {
+      return 'Sesi berakhir atau akun tidak berwenang mengunggah dokumen. Silakan masuk kembali.';
+    }
+    if (error.statusCode == 422) {
+      final messages = error.errors.values
+          .expand((list) => list)
+          .map((message) => message.trim())
+          .where((message) => message.isNotEmpty);
+      if (messages.isNotEmpty) return messages.first;
+      return 'Berkas belum memenuhi ketentuan unggah. Periksa jenis dan ukuran berkas.';
+    }
+    if (error.statusCode == 413) return 'Ukuran berkas melebihi batas server.';
+    if (error.isTimeout || error.isNetwork) {
+      return 'Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.';
+    }
+    return 'Dokumen gagal diunggah. Silakan coba lagi.';
+  }
+
+  void _showUploadSnack(String message, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: error ? const Color(0xFFB91C1C) : _ink,
+      ),
+    );
   }
 
   Future<void> _open(Map<String, dynamic> document) async {
@@ -590,10 +746,10 @@ class _DocumentsPageState extends State<DocumentsPage> {
       }
     } on ApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message), backgroundColor: const Color(0xFFB91C1C)));
-    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_safeUploadError(e)), backgroundColor: const Color(0xFFB91C1C)));
+    } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Dokumen tidak dapat dibuka: $e'), backgroundColor: const Color(0xFFB91C1C)));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Dokumen tidak dapat dibuka. Silakan coba lagi.'), backgroundColor: Color(0xFFB91C1C)));
     }
   }
 

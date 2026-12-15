@@ -14,6 +14,11 @@ class TicketService {
 
   List<TicketOrder>? _cachedTickets;
 
+  /// Reset cache in-memory saat sesi diakhiri (mis. akun dinonaktifkan).
+  void clearCache() {
+    _cachedTickets = null;
+  }
+
   /// Daftar tiket bawaan sesuai desain Figma 100% presisi
   List<TicketOrder> _getDefaultSeedTickets() {
     return [
@@ -135,14 +140,6 @@ class TicketService {
                 final isMecca = t.packageName.toLowerCase().contains('umrah') ||
                     t.route.toLowerCase().contains('jeddah');
                 return t.copyWith(imageUrl: isMecca ? 'assets/images/mecca.jpg' : 'assets/images/fuji.jpg');
-              }
-              return t;
-            })
-            .map((t) {
-              // Jika pesanan tiket dibuat oleh user (bukan seed default 981747) dan masih berstatus 'new',
-              // perbarui ke 'confirmed' agar tiket yang dipesan via checkout tampil sebagai sudah dibayar.
-              if (t.id != '981747' && t.status == 'new') {
-                return t.copyWith(status: 'confirmed');
               }
               return t;
             })

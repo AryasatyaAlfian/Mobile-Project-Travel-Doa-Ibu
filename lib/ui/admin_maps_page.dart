@@ -24,11 +24,16 @@ class AdminMapsPage extends StatefulWidget {
     required this.api,
     this.initialAlert,
     this.initialGroupId,
+    this.refreshToken = 0,
   });
 
   final TravelApi api;
   final AdminSosAlert? initialAlert;
   final int? initialGroupId;
+
+  /// Dinaikkan saat petugas menyelesaikan aksi SOS dari dialog shell agar
+  /// halaman memuat ulang status terbaru dari server.
+  final int refreshToken;
 
   @override
   State<AdminMapsPage> createState() => _AdminMapsPageState();
@@ -73,6 +78,14 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _showSosPopup(widget.initialAlert!);
       });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminMapsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshToken != widget.refreshToken) {
+      _loadData();
     }
   }
 
@@ -245,6 +258,7 @@ class _AdminMapsPageState extends State<AdminMapsPage> {
       builder: (ctx) => AdminSosAlertDialog(
         alert: alert,
         api: widget.api,
+        onUpdated: () => _loadData(),
         onViewLocation: () {
           Navigator.of(ctx).pop();
           _focusOnSosAlert(alert);

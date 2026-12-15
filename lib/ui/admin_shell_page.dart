@@ -28,6 +28,7 @@ class _AdminShellPageState extends State<AdminShellPage> {
   int _selectedTabIndex = 0; // 0: Maps, 1: Profile Admin
   late final SosNotificationWatcher _sosWatcher;
   AdminSosAlert? _pendingAlert;
+  int _mapsRefreshToken = 0;
 
   static const Color _ink = Color(0xFF1F1F1F);
 
@@ -71,6 +72,9 @@ class _AdminShellPageState extends State<AdminShellPage> {
       builder: (ctx) => AdminSosAlertDialog(
         alert: alert,
         api: widget.api,
+        onUpdated: () {
+          if (mounted) setState(() => _mapsRefreshToken++);
+        },
         onViewLocation: () {
           Navigator.of(ctx).pop();
           setState(() {
@@ -104,6 +108,7 @@ class _AdminShellPageState extends State<AdminShellPage> {
               AdminMapsPage(
                 api: widget.api,
                 initialAlert: _pendingAlert,
+                refreshToken: _mapsRefreshToken,
               ),
               AdminProfilePage(
                 api: widget.api,

@@ -1,5 +1,26 @@
 import 'package:flutter/material.dart';
 
+import '../../models/assistant_models.dart';
+
+/// Warna status semantik asisten. `escalated` memakai amber (perlu tindak
+/// lanjut manusia) dan `refused` memakai merah (permintaan ditolak).
+Color assistantStatusColor(AssistantStatus status) {
+  switch (status) {
+    case AssistantStatus.answered:
+      return const Color(0xFF15803D);
+    case AssistantStatus.unknown:
+      return const Color(0xFF1D4ED8);
+    case AssistantStatus.outOfScope:
+      return const Color(0xFF64748B);
+    case AssistantStatus.unavailable:
+      return const Color(0xFF64748B);
+    case AssistantStatus.escalated:
+      return const Color(0xFFB45309);
+    case AssistantStatus.refused:
+      return const Color(0xFFB3261E);
+  }
+}
+
 /// Token visual AI Assistant Sprint 4, diambil dari SVG/PNG Figma S1-S7
 /// (Lampiran D PRD Sprint 4). Nama token sengaja eksplisit supaya perubahan
 /// desain berikutnya tidak perlu menebak warna.

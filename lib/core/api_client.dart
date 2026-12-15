@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'api_config.dart';
+import 'auth_session.dart';
 import 'storage/app_storage.dart';
 
 /// Error dari API. [errors] berisi pesan validasi per field (HTTP 422).
@@ -13,7 +14,10 @@ class ApiException implements Exception {
     this.statusCode,
     this.errors = const {},
     this.errorCode,
+    this.data,
     this.retryAfterSeconds,
+    this.isTimeout = false,
+    this.isNetwork = false,
   });
 
   final String message;
@@ -24,11 +28,31 @@ class ApiException implements Exception {
   /// membedakan penyebab tanpa menebak dari teks pesan.
   final String? errorCode;
 
+  /// Payload `data` dari body error (dipakai 503 asisten yang tetap membawa data).
+  final Map<String, dynamic>? data;
+
   /// Nilai `Retry-After` (detik) bila server mengirimkannya dan bisa dibaca.
   final int? retryAfterSeconds;
 
+  /// Permintaan melewati [ApiConfig.timeout] (bukan error HTTP).
+  final bool isTimeout;
+
+  /// Koneksi gagal sebelum server memberi respons HTTP.
+  final bool isNetwork;
+
   @override
   String toString() => message;
+}
+
+/// Respons HTTP yang berhasil (2xx) beserta kode statusnya.
+///
+/// Beberapa endpoint membedakan 201 (baru) dan 200 (dipakai ulang), sehingga
+/// body saja tidak cukup.
+class ApiResponse {
+  const ApiResponse({required this.statusCode, required this.body});
+
+  final int statusCode;
+  final Map<String, dynamic> body;
 }
 
 /// Wrapper tipis di atas package:http: JSON, token Bearer, dan error handling.
@@ -65,6 +89,16 @@ class ApiClient {
   Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]) {
     return _send(() => _http.post(_uri(path), headers: _headers(), body: jsonEncode(body ?? {}),
       ),
+    );
+  }
+
+  /// POST yang mempertahankan kode status HTTP (201 vs 200) beserta body.
+  Future<ApiResponse> postWithStatus(String path, [Map<String, dynamic>? body]) {
+    return _sendResponse(() => _http.post(
+          _uri(path),
+          headers: _headers(),
+          body: jsonEncode(body ?? {}),
+        ),
     );
   }
 
@@ -120,21 +154,34 @@ class ApiClient {
       final streamed = await request.send().timeout(ApiConfig.timeout);
       response = await http.Response.fromStream(streamed);
     } on TimeoutException {
-      throw ApiException('Unggahan melewati batas waktu. Coba lagi.');
+      throw ApiException('Unggahan melewati batas waktu. Coba lagi.', isTimeout: true);
     } catch (_) {
-      throw ApiException('Tidak dapat mengunggah berkas ke server.');
+      throw ApiException('Tidak dapat mengunggah berkas ke server.', isNetwork: true);
     }
 
     final dynamic decoded = response.body.isEmpty ? <String, dynamic>{} : jsonDecode(response.body);
-    final body = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{'data': decoded};
-    if (response.statusCode >= 200 && response.statusCode < 300) return body;
+    final processed = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{'data': decoded};
+    if (response.statusCode >= 200 && response.statusCode < 300) return processed;
 
     final errors = <String, List<String>>{};
-    if (body['errors'] is Map) {
-      (body['errors'] as Map).forEach((key, value) => errors['$key'] = (value as List).map((e) => '$e').toList(),
+    if (processed['errors'] is Map) {
+      (processed['errors'] as Map).forEach((key, value) => errors['$key'] = (value as List).map((e) => '$e').toList(),
       );
     }
-    throw ApiException(body['message'] as String? ?? 'Gagal mengunggah berkas (${response.statusCode}).', statusCode: response.statusCode, errors: errors,
+    final rawCode = processed['code'] ?? processed['error_code'] ?? processed['error'];
+    final errorCode = rawCode is String ? rawCode : rawCode?.toString();
+    final message = processed['message'] as String? ?? 'Gagal mengunggah berkas (${response.statusCode}).';
+    _handleAccountInactiveIfNeeded(
+      statusCode: response.statusCode,
+      errorCode: errorCode,
+      message: message,
+    );
+    throw ApiException(
+      message,
+      statusCode: response.statusCode,
+      errors: errors,
+      errorCode: errorCode,
+      data: processed['data'] is Map ? Map<String, dynamic>.from(processed['data'] as Map) : null,
     );
   }
 
@@ -148,12 +195,24 @@ class ApiClient {
       },
           ).timeout(ApiConfig.timeout);
     } on TimeoutException {
-      throw ApiException('Unduhan melewati batas waktu.');
+      throw ApiException('Unduhan melewati batas waktu.', isTimeout: true);
     } catch (_) {
-      throw ApiException('Tidak dapat mengunduh berkas.');
+      throw ApiException('Tidak dapat mengunduh berkas.', isNetwork: true);
     }
     if (response.statusCode >= 200 && response.statusCode < 300) {
       return response.bodyBytes;
+    }
+    if (response.statusCode == 403) {
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          _handleAccountInactiveIfNeeded(
+            statusCode: response.statusCode,
+            errorCode: decoded['code']?.toString() ?? decoded['error']?.toString(),
+            message: decoded['message'] as String? ?? '',
+          );
+        }
+      } catch (_) {}
     }
     throw ApiException('Gagal mengunduh berkas (${response.statusCode}).', statusCode: response.statusCode,
     );
@@ -171,14 +230,18 @@ class ApiClient {
       };
 
   Future<Map<String, dynamic>> _send(Future<http.Response> Function() request,
+  ) async =>
+      (await _sendResponse(request)).body;
+
+  Future<ApiResponse> _sendResponse(Future<http.Response> Function() request,
   ) async {
     final http.Response response;
     try {
       response = await request().timeout(ApiConfig.timeout);
     } on TimeoutException {
-      throw ApiException('Server tidak merespons. Coba lagi.');
+      throw ApiException('Server tidak merespons. Coba lagi.', isTimeout: true);
     } catch (_) {
-      throw ApiException('Tidak dapat terhubung ke server ($_baseUrl).');
+      throw ApiException('Tidak dapat terhubung ke server ($_baseUrl).', isNetwork: true);
     }
 
     final dynamic decoded;
@@ -193,7 +256,9 @@ class ApiClient {
     }
     final body = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{'data': decoded};
 
-    if (response.statusCode >= 200 && response.statusCode < 300) return body;
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return ApiResponse(statusCode: response.statusCode, body: body);
+    }
 
     return _throwApiError(response, body);
   }
@@ -206,13 +271,34 @@ class ApiClient {
       });
     }
     final rawCode = body['code'] ?? body['error_code'] ?? body['error'];
+    final errorCode = rawCode is String ? rawCode : rawCode?.toString();
+    final message = body['message'] as String? ?? 'Terjadi kesalahan (${response.statusCode}).';
+    _handleAccountInactiveIfNeeded(
+      statusCode: response.statusCode,
+      errorCode: errorCode,
+      message: message,
+    );
     final retryHeader = response.headers['retry-after'];
     throw ApiException(
-      body['message'] as String? ?? 'Terjadi kesalahan (${response.statusCode}).',
+      message,
       statusCode: response.statusCode,
       errors: errors,
-      errorCode: rawCode is String ? rawCode : (rawCode?.toString()),
+      errorCode: errorCode,
+      data: body['data'] is Map ? Map<String, dynamic>.from(body['data'] as Map) : null,
       retryAfterSeconds: retryHeader == null ? null : int.tryParse(retryHeader.trim()),
     );
+  }
+
+  /// 403 `account_inactive` berarti admin menonaktifkan akun dan server sudah
+  /// mencabut semua token. Tangani terpusat di sini: akhiri sesi, hapus token
+  /// + seluruh data lokal, dan beri tahu UI agar mengarahkan ke login.
+  void _handleAccountInactiveIfNeeded({
+    required int statusCode,
+    required String? errorCode,
+    required String message,
+  }) {
+    if (statusCode != 403 || errorCode != 'account_inactive') return;
+    token = null;
+    AuthSession.expireAccount(message);
   }
 }
