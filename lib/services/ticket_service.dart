@@ -14,6 +14,11 @@ class TicketService {
 
   List<TicketOrder>? _cachedTickets;
 
+  /// Reset cache in-memory saat sesi diakhiri (mis. akun dinonaktifkan).
+  void clearCache() {
+    _cachedTickets = null;
+  }
+
   /// Daftar tiket bawaan sesuai desain Figma 100% presisi
   List<TicketOrder> _getDefaultSeedTickets() {
     return [

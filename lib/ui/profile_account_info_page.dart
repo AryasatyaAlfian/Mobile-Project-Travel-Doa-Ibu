@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../core/api_client.dart';
+import '../core/name_change_policy.dart';
 import '../services/travel_api.dart';
 import 'widgets/skeleton_view.dart';
 
@@ -37,6 +39,7 @@ class _ProfileAccountInfoPageState extends State<ProfileAccountInfoPage> {
   late String _phone;
   late String _birthDate;
   late String _gender;
+  NameChangePolicy _nameChange = NameChangePolicy.locked;
   bool _isLoading = false;
 
   static const Color _gold = Color(0xFFECC485);
@@ -68,6 +71,7 @@ class _ProfileAccountInfoPageState extends State<ProfileAccountInfoPage> {
       if (!mounted) return;
       final profile = res['profile'] as Map<String, dynamic>?;
       setState(() {
+        _nameChange = NameChangePolicy.fromProfile(res);
         if (res['name'] != null && (res['name'] as String).isNotEmpty) {
           _name = res['name'] as String;
         }
@@ -106,36 +110,77 @@ class _ProfileAccountInfoPageState extends State<ProfileAccountInfoPage> {
     }
   }
 
-  Future<void> _saveFieldToBackend(Map<String, dynamic> data, String fieldName) async {
-    if (widget.api == null) return;
+  Future<bool> _saveFieldToBackend(Map<String, dynamic> data, String fieldName) async {
+    if (widget.api == null) return true;
     final isRoleAdmin = widget.isAdmin || (widget.api?.user?.isAdmin ?? false);
     if (isRoleAdmin && (fieldName == 'Tanggal Lahir' || fieldName == 'Jenis Kelamin')) {
       // shortcut: backend admin belum menyediakan kolom birth_date & gender pada /me/profile, upgrade ketika backend menambahkan relasi profil admin
-      return;
+      return true;
     }
     try {
-      await widget.api!.updateProfile(data);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Gagal menyimpan $fieldName ke server: $e'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
+      final updated = await widget.api!.updateProfile(data);
+      if (mounted && updated['name_change'] is Map) {
+        setState(() {
+          _nameChange = NameChangePolicy.fromProfile(updated);
+        });
       }
+      return true;
+    } on ApiException catch (error) {
+      if (mounted) {
+        _showSnack(_safeSaveError(error, fieldName), isError: true);
+      }
+      if (fieldName == 'Nama Lengkap' && error.statusCode == 422) {
+        await _loadProfileFromBackend();
+      }
+      return false;
+    } catch (_) {
+      if (mounted) {
+        _showSnack('Gagal menyimpan $fieldName. Silakan coba lagi.', isError: true);
+      }
+      return false;
     }
   }
 
-  void _editTextField({
+  /// Pesan aman untuk pengguna: tidak pernah memuat exception mentah, stack
+  /// trace, atau body JSON dari server.
+  String _safeSaveError(ApiException error, String fieldName) {
+    if (error.statusCode == 422) {
+      final messages = error.errors.values
+          .expand((list) => list)
+          .map((message) => message.trim())
+          .where((message) => message.isNotEmpty);
+      if (messages.isNotEmpty) return messages.first;
+      return 'Data $fieldName belum memenuhi ketentuan. Periksa kembali isian Anda.';
+    }
+    if (error.statusCode == 401 || error.statusCode == 403) {
+      return 'Sesi berakhir atau akun tidak berwenang. Silakan masuk kembali.';
+    }
+    if (error.isTimeout || error.isNetwork) {
+      return 'Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.';
+    }
+    return 'Gagal menyimpan $fieldName. Silakan coba lagi.';
+  }
+
+  void _showSnack(String message, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message, style: GoogleFonts.poppins(fontSize: 13)),
+        backgroundColor: isError ? Colors.redAccent : const Color(0xFF22C55E),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _editTextField({
     required String title,
     required String initialValue,
     required String backendKey,
     required ValueChanged<String> onSaved,
     TextInputType keyboardType = TextInputType.text,
-  }) {
+  }) async {
     final controller = TextEditingController(text: initialValue == 'Belum diatur' ? '' : initialValue);
-    showModalBottomSheet<void>(
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,
@@ -201,20 +246,14 @@ class _ProfileAccountInfoPageState extends State<ProfileAccountInfoPage> {
               ),
               const SizedBox(height: 20),
               ElevatedButton(
-                onPressed: () {
+                onPressed: () async {
                   final text = controller.text.trim();
-                  if (text.isNotEmpty) {
-                    onSaved(text);
-                    _saveFieldToBackend({backendKey: text}, title);
-                    Navigator.pop(ctx);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('$title berhasil diperbarui.'),
-                        backgroundColor: const Color(0xFF22C55E),
-                        duration: const Duration(seconds: 2),
-                      ),
-                    );
-                  }
+                  if (text.isEmpty) return;
+                  Navigator.pop(ctx);
+                  final saved = await _saveFieldToBackend({backendKey: text}, title);
+                  if (!mounted || !saved) return;
+                  onSaved(text);
+                  _showSnack('$title berhasil diperbarui.');
                 },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: _ink,
@@ -235,6 +274,8 @@ class _ProfileAccountInfoPageState extends State<ProfileAccountInfoPage> {
         );
       },
     );
+    // Controller sengaja tidak di-dispose di sini: route bottom sheet masih
+    // menjalankan animasi tutup dan TextField-nya masih membaca controller.
   }
 
   Future<void> _selectBirthDate() async {
@@ -552,22 +593,63 @@ class _ProfileAccountInfoPageState extends State<ProfileAccountInfoPage> {
                     ),
                     const SizedBox(height: 10),
 
-                    // Field 1: Nama Lengkap
+                    // Field 1: Nama Lengkap — tunduk pada `name_change.allowed`
+                    // dari GET /me/profile. Hanya field ini yang dinonaktifkan;
+                    // field lain tetap dapat diedit.
                     _buildInfoCard(
+                      cardKey: const Key('profile-field-name'),
                       icon: Icons.person_outline_rounded,
                       label: 'Nama Lengkap',
                       value: _name,
-                      actionIcon: Icons.edit_outlined,
-                      onTap: () => _editTextField(
-                        title: 'Nama Lengkap',
-                        initialValue: _name,
-                        backendKey: 'name',
-                        onSaved: (val) => setState(() => _name = val),
-                      ),
+                      actionIcon: _nameChange.isEditable
+                          ? Icons.edit_outlined
+                          : Icons.lock_outline_rounded,
+                      enabled: _nameChange.isEditable,
+                      onTap: _nameChange.isEditable
+                          ? () => _editTextField(
+                                title: 'Nama Lengkap',
+                                initialValue: _name,
+                                backendKey: 'name',
+                                onSaved: (val) => setState(() => _name = val),
+                              )
+                          : null,
                     ),
+                    if (_nameChange.lockedMessage != null)
+                      Container(
+                        key: const Key('profile-name-change-note'),
+                        margin: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF3E0),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0xFFFDE68A)),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.info_outline_rounded,
+                              size: 18,
+                              color: Color(0xFF92400E),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _nameChange.lockedMessage!,
+                                style: GoogleFonts.poppins(
+                                  fontSize: 12,
+                                  color: const Color(0xFF92400E),
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
 
                     // Field 2: Email
                     _buildInfoCard(
+                      cardKey: const Key('profile-field-email'),
                       icon: Icons.mail_outline_rounded,
                       label: 'Email',
                       value: _email,
@@ -587,6 +669,7 @@ class _ProfileAccountInfoPageState extends State<ProfileAccountInfoPage> {
 
                     // Field 3: Nomor Telepon
                     _buildInfoCard(
+                      cardKey: const Key('profile-field-phone'),
                       icon: Icons.phone_outlined,
                       label: 'Nomor Telepon',
                       value: _phone,
@@ -628,13 +711,16 @@ class _ProfileAccountInfoPageState extends State<ProfileAccountInfoPage> {
   }
 
   Widget _buildInfoCard({
+    Key? cardKey,
     required IconData icon,
     required String label,
     required String value,
     required IconData actionIcon,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
+    bool enabled = true,
   }) {
     return Container(
+      key: cardKey,
       margin: const EdgeInsets.fromLTRB(18, 0, 18, 10),
       child: Material(
         color: Colors.white,
@@ -657,7 +743,7 @@ class _ProfileAccountInfoPageState extends State<ProfileAccountInfoPage> {
             ),
             child: Row(
               children: [
-                Icon(icon, color: _ink, size: 21),
+                Icon(icon, color: enabled ? _ink : _muted, size: 21),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -676,13 +762,13 @@ class _ProfileAccountInfoPageState extends State<ProfileAccountInfoPage> {
                         style: GoogleFonts.poppins(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
-                          color: _ink,
+                          color: enabled ? _ink : _muted,
                         ),
                       ),
                     ],
                   ),
                 ),
-                Icon(actionIcon, color: _ink, size: 19),
+                Icon(actionIcon, color: enabled ? _ink : _muted, size: 19),
               ],
             ),
           ),
