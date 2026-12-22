@@ -209,5 +209,119 @@ void main() {
       expect(find.byKey(const Key('tracker-retry')), findsNothing);
       expect(find.textContaining('AGR8598'), findsOneWidget);
     });
+
+    testWidgets('200 grup valid tanpa members (kontrak backend nyata) tidak menampilkan "Belum ada grup"', (
+      tester,
+    ) async {
+      final api = _buildApi((_) async => _json({
+        'status': 'success',
+        'data': {
+          'identity': {'id': 6, 'name': 'Zara Anselma'},
+          'group': {'id': 1, 'name': 'Rombongan A'},
+          'last_location': {'latitude': 21.4225, 'longitude': 39.8262},
+          'location_status': {'state': 'available'},
+        },
+      }, 200));
+
+      await _pumpMaps(tester, api);
+
+      expect(find.byKey(const Key('tracker-state-empty')), findsNothing);
+      expect(find.text('Hi, Zara'), findsOneWidget);
+      expect(find.textContaining('Rombongan A'), findsOneWidget);
+    });
+
+    testWidgets('anggota grup dari /me/group/tracker tampil di daftar anggota', (
+      tester,
+    ) async {
+      final api = TravelApi(
+        ApiClient(
+          baseUrl: 'http://test.local/api/v1',
+          httpClient: MockClient((request) async {
+            if (request.url.path.endsWith('/me/tracker')) {
+              return _json({
+                'status': 'success',
+                'data': {
+                  'identity': {'id': 6, 'name': 'Zara Anselma'},
+                  'group': {'id': 1, 'name': 'Rombongan A'},
+                  'last_location': {'latitude': 21.4225, 'longitude': 39.8262},
+                  'location_status': {'state': 'available'},
+                },
+              }, 200);
+            }
+            if (request.url.path.endsWith('/me/group/tracker')) {
+              return _json({
+                'status': 'success',
+                'data': {
+                  'group': {'id': 1, 'name': 'Rombongan A'},
+                  'members': [
+                    {
+                      'id': 6,
+                      'name': 'Zara Anselma',
+                      'is_me': true,
+                      'last_location': {
+                        'latitude': 21.42,
+                        'longitude': 39.82,
+                        'updated_at': '2026-12-22T10:00:00+00:00',
+                      },
+                    },
+                    {
+                      'id': 7,
+                      'name': 'Budi Santoso',
+                      'is_me': false,
+                      'last_location': {
+                        'latitude': 21.43,
+                        'longitude': 39.83,
+                        'updated_at': '2026-12-22T10:01:00+00:00',
+                      },
+                    },
+                  ],
+                },
+              }, 200);
+            }
+            return _json({'message': 'Not found'}, 404);
+          }),
+        ),
+      );
+
+      await _pumpMaps(tester, api);
+
+      expect(find.text('Anggota grup'), findsOneWidget);
+      expect(find.byKey(const Key('peer-row-0')), findsOneWidget);
+      expect(find.text('Budi Santoso'), findsOneWidget);
+      expect(find.byKey(const Key('tracker-state-empty')), findsNothing);
+    });
+
+    testWidgets('kegagalan /me/group/tracker tidak mengubah tracker pribadi menjadi error', (
+      tester,
+    ) async {
+      final api = TravelApi(
+        ApiClient(
+          baseUrl: 'http://test.local/api/v1',
+          httpClient: MockClient((request) async {
+            if (request.url.path.endsWith('/me/tracker')) {
+              return _json({
+                'status': 'success',
+                'data': {
+                  'identity': {'id': 6, 'name': 'Zara Anselma'},
+                  'group': {'id': 1, 'name': 'Rombongan A'},
+                  'last_location': {'latitude': 21.4225, 'longitude': 39.8262},
+                  'location_status': {'state': 'available'},
+                },
+              }, 200);
+            }
+            if (request.url.path.endsWith('/me/group/tracker')) {
+              return _json({'message': 'Boom'}, 500);
+            }
+            return _json({'message': 'Not found'}, 404);
+          }),
+        ),
+      );
+
+      await _pumpMaps(tester, api);
+
+      expect(find.byKey(const Key('tracker-state-error')), findsNothing);
+      expect(find.byKey(const Key('tracker-state-empty')), findsNothing);
+      expect(find.textContaining('Rombongan A'), findsOneWidget);
+    });
   });
 }

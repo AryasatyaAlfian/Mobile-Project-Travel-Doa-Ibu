@@ -517,13 +517,51 @@ class TravelApi {
 
   /// Backend: GET /api/v1/me/tracker
   ///
+  /// Kontrak nyata endpoint ini: `data.identity`, `data.group {id, name}`,
+  /// `data.last_location`, `data.location_status` — TIDAK memuat `members`
+  /// (anggota sesama grup diambil terpisah dari [getGroupTracker]).
+  /// Karena itu status `ok` ditentukan dari `group.id` yang valid, bukan
+  /// dari ada/tidaknya `members`; sebelumnya akun bergrup selalu terbaca
+  /// "empty" sehingga banner "Belum ada grup" salah muncul.
+  ///
   /// Hasil selalu terklasifikasi sebagai [TrackerStatus.ok], [TrackerStatus.empty],
   /// [TrackerStatus.unauthorized], [TrackerStatus.network], atau
   /// [TrackerStatus.server]. Exception tidak lagi ditelan menjadi `{}`.
-  Future<TrackerResult> getTracker() async {
+  Future<TrackerResult> getTracker() => _fetchTracker('/me/tracker');
+
+  /// Backend: GET /api/v1/me/group/tracker
+  ///
+  /// Lokasi sesama jemaah dalam grup keberangkatan yang SAMA (MBE-014).
+  /// Grup dibaca server dari akun yang login, bukan dari parameter klien.
+  ///
+  /// Backend mengirim anggota bentuk datar `{id, name, is_me, last_location,
+  /// location_status}`; UI memakai `identity.name`. Bentuk datar dinormalkan
+  /// ke `identity` di sini supaya kontrak backend dan tampilan tetap cocok.
+  Future<TrackerResult> getGroupTracker() async {
+    final result = await _fetchTracker('/me/group/tracker');
+    if (result.status != TrackerStatus.ok) return result;
+    final rawMembers = result.data['members'];
+    if (rawMembers is! List) return result;
+
+    final members = rawMembers.whereType<Map>().map((raw) {
+      final member = raw.cast<String, dynamic>();
+      if (member['identity'] is Map) return member;
+      return <String, dynamic>{
+        ...member,
+        'identity': {
+          'id': member['id'],
+          'name': member['name'],
+        },
+      };
+    }).toList();
+
+    return TrackerResult.ok(<String, dynamic>{...result.data, 'members': members});
+  }
+
+  Future<TrackerResult> _fetchTracker(String path) async {
     final Map<String, dynamic> json;
     try {
-      json = await client.get('/me/tracker');
+      json = await client.get(path);
     } on ApiException catch (e) {
       final code = e.statusCode;
       if (code == 401 || code == 403) {
@@ -552,13 +590,9 @@ class TravelApi {
     }
     final rawGroup = data['group'];
     final groupId = rawGroup is Map ? rawGroup['id'] : null;
-    final hasGroup = groupId != null;
-    final members = data['members'];
-    final hasMembers = members is List && members.isNotEmpty;
-    // Kontrak nyata: akun tanpa grup mengirim `group: {id: null, name: null}`
-    // dan `members: []`. Bentuk objek group saja tidak cukup — id harus ada.
-    // Empty bila group.id null ATAU daftar anggota kosong.
-    if (!hasGroup || !hasMembers) return TrackerResult.empty(data);
+    // Empty bila group.id null (akun belum punya grup); grup valid = ok walau
+    // `members` tidak disertakan oleh endpoint tracker pribadi.
+    if (groupId == null) return TrackerResult.empty(data);
     return TrackerResult.ok(data);
   }
 

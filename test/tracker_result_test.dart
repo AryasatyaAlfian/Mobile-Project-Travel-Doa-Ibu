@@ -118,20 +118,62 @@ void main() {
       expect(result.data['group']['id'], isNull);
     });
 
-    test('group valid tetapi members kosong → empty', () async {
+    test('group valid tanpa members → ok (kontrak /me/tracker nyata)', () async {
       final api = _apiWith(
         (_) async => _json({
           'status': 'success',
           'data': {
-            'group': {'id': 1, 'code': 'AGR-01'},
-            'members': <Object>[],
+            'identity': {'id': 6, 'name': 'Zara Anselma', 'phone': '081200000003'},
+            'group': {'id': 1, 'name': 'Rombongan A'},
+            'last_location': {'latitude': 21.4225, 'longitude': 39.8262, 'updated_at': '2026-12-22T10:00:00+00:00'},
+            'location_status': {'state': 'available', 'reported_at': '2026-12-22T10:00:00+00:00'},
           },
         }, 200),
       );
 
       final result = await api.getTracker();
 
-      expect(result.status, TrackerStatus.empty);
+      expect(result.status, TrackerStatus.ok);
+      expect(result.isOk, isTrue);
+      expect(result.data['group']['id'], 1);
+      expect(result.data['last_location']['latitude'], 21.4225);
+      expect(result.data['location_status']['state'], 'available');
+      expect(result.data.containsKey('members'), isFalse);
+    });
+
+    test('getGroupTracker: group + members → ok, anggota terbaca', () async {
+      final api = _apiWith((request) async {
+        expect(request.url.path, endsWith('/me/group/tracker'));
+        return _json({
+          'status': 'success',
+          'data': {
+            'group': {'id': 1, 'name': 'Rombongan A', 'departure_date': '2027-01-05'},
+            'members': [
+              {'id': 6, 'name': 'Zara Anselma', 'is_me': true, 'last_location': null},
+              {'id': 7, 'name': 'Budi', 'is_me': false, 'last_location': {'latitude': 21.4, 'longitude': 39.8}},
+            ],
+          },
+        }, 200);
+      });
+
+      final result = await api.getGroupTracker();
+
+      expect(result.status, TrackerStatus.ok);
+      expect(result.data['members'], hasLength(2));
+      expect(result.data['members'][1]['name'], 'Budi');
+      // Bentuk datar backend dinormalkan agar UI (identity.name) menampilkan nama benar.
+      expect(result.data['members'][1]['identity']['name'], 'Budi');
+      expect(result.data['members'][1]['is_me'], isFalse);
+    });
+
+    test('getGroupTracker: 403 → unauthorized, bukan empty', () async {
+      final api = _apiWith((_) async => _json({'message': 'Forbidden'}, 403));
+
+      final result = await api.getGroupTracker();
+
+      expect(result.status, TrackerStatus.unauthorized);
+      expect(result.statusCode, 403);
+      expect(result.isOk, isFalse);
     });
 
     test('403 → unauthorized (bukan empty)', () async {

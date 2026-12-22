@@ -350,13 +350,25 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     if (api == null) return;
     _lastTrackerFetchAt = _now();
     final result = await api.getTracker();
+    var data = result.data;
+    if (result.status == TrackerStatus.ok) {
+      // Lokasi sesama anggota grup diambil dari endpoint terpisah (MBE-014);
+      // kegagalan endpoint grup tidak mengubah status tracker pribadi.
+      final groupResult = await api.getGroupTracker();
+      if (groupResult.status == TrackerStatus.ok) {
+        final members = groupResult.data['members'];
+        if (members is List) {
+          data = <String, dynamic>{...result.data, 'members': members};
+        }
+      }
+    }
     if (!mounted) return;
     setState(() {
       _trackerStatus = result.status;
       final hasPayload = result.status == TrackerStatus.ok ||
           result.status == TrackerStatus.empty;
       if (hasPayload) {
-        _applyTrackerData(result.data);
+        _applyTrackerData(data);
       } else {
         _peerMembers = const [];
         _groupId = '';
@@ -371,13 +383,14 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
 
   void _applyTrackerData(Map<String, dynamic> tracker) {
     // Payload terbaru adalah sumber tunggal untuk koordinat kartu & marker.
-    // Jangan pertahankan nilai lama bila payload tidak lagi memuat lokasi.
+    // Jangan pertahankan nilai lama bila payload tidak lagi memuat lokasi/anggota.
     _trackerLocation = null;
     _currentAddress = '';
     _trackerFixAt = null;
     _serverLocationState = null;
     _serverLocationStateAt = null;
     _groupId = '';
+    _peerMembers = const [];
 
     final rawStatus = tracker['location_status'];
     if (rawStatus is Map) {
