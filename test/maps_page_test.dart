@@ -26,8 +26,8 @@ void main() {
           if (request.url.path.contains('/me/location')) {
             return http.Response('{"status":"success","data":{"id":1}}', 200);
           }
-          if (request.url.path.contains('/me/sos')) {
-            return http.Response('{"status":"success","data":{"sos_id":99}}', 200);
+          if (request.url.path.endsWith('/sos')) {
+            return http.Response('{"data":{"id":99,"status":"received"}}', 201);
           }
           if (request.url.path.contains('/me/tracker')) {
             return http.Response(
@@ -109,10 +109,13 @@ void main() {
       await tester.pumpWidget(createWidgetUnderTest(MapsPage(api: fakeApi)));
       await tester.pump(const Duration(milliseconds: 300));
 
-      // Tap SOS
+      // Tap SOS → konfirmasi dulu (PRD S4), belum ada permintaan sebelum dikonfirmasi.
       final sosBtn = find.text('SOS');
       expect(sosBtn, findsOneWidget);
       await tester.tap(sosBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('Kirim panggilan darurat?'), findsOneWidget);
+      await tester.tap(find.text('Kirim SOS'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 

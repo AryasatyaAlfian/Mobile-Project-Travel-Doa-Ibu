@@ -461,52 +461,94 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
         muthawwifName: _muthawwifName,
       );
 
+  /// Konfirmasi dulu (PRD S4: "Uji konfirmasi dan pembatalan sebelum kirim") supaya
+  /// sentuhan tidak sengaja tidak mengirim SOS. Status "terkirim" baru tampil setelah
+  /// server benar-benar menerima; kegagalan menampilkan pesan gagal + tombol Coba lagi.
   Future<void> _triggerSos() async {
-    final coords = _activeLocation;
     if (_sosSending) return;
-    setState(() {
-      _isSosActive = true;
-      _sosDurationSeconds = 0;
-      _sosSending = true;
-    });
-
-    _sosTimer?.cancel();
-    _sosTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted) return;
-      setState(() {
-        _sosDurationSeconds++;
-      });
-    });
-
-    // Intent dipersistenkan: retry (bahkan setelah restart) memakai key+payload
-    // identik, bukan posisi GPS terbaru.
-    final sender = SosSender(widget.api!);
-    final outcome = await sender.send(
-      userId: TravelApi.currentUser?.id ?? 0,
-      latitude: coords?.latitude,
-      longitude: coords?.longitude,
-      unavailableReason: coords == null ? 'unavailable' : null,
-      message: 'Panggilan Darurat Jemaah Lapangan - Mohon Bantuan Mutawwif Segera!',
+    final coordsBefore = _activeLocation;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Kirim panggilan darurat?'),
+        content: Text(
+          coordsBefore != null
+              ? 'Lokasi Anda akan ikut dikirim ke muthawwif dan admin travel. Gunakan hanya saat darurat.'
+              : 'Lokasi belum tersedia, jadi SOS dikirim tanpa lokasi. Muthawwif dan admin travel tetap menerima laporan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: _red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Kirim SOS'),
+          ),
+        ],
+      ),
     );
-    if (!outcome.isSuccess) {
+    if (confirmed != true || !mounted || _sosSending) return;
+
+    final coords = _activeLocation;
+    setState(() {
+      _sosSending = true;
+      _isSosActive = false;
+      _sosDurationSeconds = 0;
+    });
+
+    void failed(String message) {
       if (!mounted) return;
-      setState(() => _sosSending = false);
+      _sosTimer?.cancel();
+      setState(() {
+        _sosSending = false;
+        _isSosActive = false;
+        _sosDurationSeconds = 0;
+      });
       ScaffoldMessenger.of(context).clearSnackBars();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            outcome.message ?? 'SOS belum terkirim. Coba lagi.',
-            style: GoogleFonts.poppins(),
-          ),
+          content: Text(message, style: GoogleFonts.poppins()),
           backgroundColor: const Color(0xFFB3261E),
-          duration: const Duration(seconds: 4),
+          duration: const Duration(seconds: 6),
+          action: SnackBarAction(
+            label: 'Coba lagi',
+            textColor: Colors.white,
+            onPressed: _triggerSos,
+          ),
         ),
       );
-      return;
     }
+
+    // Intent dipersistenkan: retry (bahkan setelah restart) memakai key+payload
+    // identik, bukan posisi GPS terbaru.
     try {
+      final sender = SosSender(widget.api!);
+      final outcome = await sender.send(
+        userId: TravelApi.currentUser?.id ?? 0,
+        latitude: coords?.latitude,
+        longitude: coords?.longitude,
+        unavailableReason: coords == null ? 'unavailable' : null,
+        message: 'Panggilan Darurat Jemaah Lapangan - Mohon Bantuan Mutawwif Segera!',
+      );
       if (!mounted) return;
-      setState(() => _sosSending = false);
+      if (!outcome.isSuccess) {
+        failed(outcome.message ?? 'SOS belum terkirim. Coba lagi.');
+        return;
+      }
+      setState(() {
+        _sosSending = false;
+        _isSosActive = true;
+        _sosDurationSeconds = 0;
+      });
+      _sosTimer?.cancel();
+      _sosTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (!mounted) return;
+        setState(() {
+          _sosDurationSeconds++;
+        });
+      });
       ScaffoldMessenger.of(context).clearSnackBars();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -521,19 +563,7 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
         ),
       );
     } catch (_) {
-      if (!mounted) return;
-      setState(() => _sosSending = false);
-      ScaffoldMessenger.of(context).clearSnackBars();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'SOS belum terkirim ke server. Periksa koneksi lalu coba lagi.',
-            style: GoogleFonts.poppins(),
-          ),
-          backgroundColor: const Color(0xFFB3261E),
-          duration: const Duration(seconds: 4),
-        ),
-      );
+      failed('SOS belum terkirim ke server. Periksa koneksi lalu coba lagi.');
     }
   }
 
@@ -922,7 +952,16 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
                           ],
                         ),
                         child: Center(
-                          child: _isSosActive
+                          child: _sosSending
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.4,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : _isSosActive
                               ? Column(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
