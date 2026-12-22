@@ -10,6 +10,7 @@ import 'package:mobile_project_doa_ibu/core/api_client.dart';
 import 'package:mobile_project_doa_ibu/models/models.dart';
 import 'package:mobile_project_doa_ibu/services/travel_api.dart';
 import 'package:mobile_project_doa_ibu/ui/assistant/assistant_panel.dart';
+import 'package:mobile_project_doa_ibu/ui/homepage_jemaah.dart';
 import 'package:mobile_project_doa_ibu/ui/maps_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_page.dart';
 import 'package:mobile_project_doa_ibu/ui/sos/sos_pages.dart';
@@ -102,6 +103,9 @@ void main() {
 
       await tester.pumpWidget(MaterialApp(home: MapsPage(api: api)));
       await tester.pump(const Duration(milliseconds: 300));
+
+      // Membuka layar tracker tidak pernah mengirim SOS.
+      expect(calls, isEmpty, reason: 'membuka layar tidak boleh mengirim SOS');
 
       await tester.tap(find.text('SOS'));
       await tester.pumpAndSettle();
@@ -265,6 +269,39 @@ void main() {
       // Bubble jawaban ada di daftar dan kolom input tetap terlihat di layar.
       expect(find.textContaining('Baris jawaban panjang ke-1.'), findsOneWidget);
       expect(tester.getRect(find.byType(TextField)).bottom, lessThanOrEqualTo(tester.view.physicalSize.height));
+    });
+  });
+
+  group('HomepageJemaah — launcher Asisten AI (4328)', () {
+    testWidgets('tombol Tanya Asisten di beranda membuka panel Asisten AI', (tester) async {
+      final api = _api((req) async {
+        if (req.url.path.endsWith('/packages')) {
+          return _json({
+            'data': [
+              {
+                'id': 1,
+                'name': 'Paket Umrah Spesial',
+                'slug': 'paket-umrah-spesial',
+                'formatted_price': 'Rp 28.000.000',
+                'excerpt': 'Perjalanan umrah barokah',
+                'category': {'id': 1, 'name': 'Umrah', 'slug': 'umrah'},
+              }
+            ],
+            'meta': {'current_page': 1, 'last_page': 1, 'total': 1},
+          });
+        }
+        return _json({'data': {}});
+      });
+
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: HomepageJemaah(api: api))));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Tanya Asisten'), findsOneWidget);
+      await tester.tap(find.text('Tanya Asisten'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AssistantPanel), findsOneWidget);
+      expect(find.text('Dokumen apa saja yang diperlukan?'), findsOneWidget);
     });
   });
 
