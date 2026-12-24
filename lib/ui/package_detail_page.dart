@@ -7,6 +7,7 @@ import '../models/models.dart';
 import '../services/travel_api.dart';
 import 'booking_form_page.dart';
 import 'widgets/skeleton_view.dart';
+import 'widgets/guest_gate.dart';
 
 class PackageDetailPage extends StatefulWidget {
   const PackageDetailPage({
@@ -122,9 +123,13 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
   }
 
   Future<void> _toggleFavorite() async {
-    if (widget.api.client.token == null) {
-      _showFavoriteMessage(
-        'Masuk terlebih dahulu untuk menyimpan paket favorit.',
+    if (!GuestGate.isSignedIn(widget.api)) {
+      await GuestGate.require(
+        context,
+        widget.api,
+        icon: Icons.favorite_border,
+        title: 'Masuk untuk menyimpan favorit',
+        message: 'Paket favorit tersimpan di akun Anda dan bisa dibuka dari perangkat mana pun.',
       );
       return;
     }
@@ -723,15 +728,24 @@ class _PackageDetailPageState extends State<PackageDetailPage> {
                   ),
                   const SizedBox(width: 12),
                   ElevatedButton(
-                    onPressed: () {
+                    onPressed: () async {
+                      // Pemesanan khusus akun: tamu diminta masuk/daftar dulu.
+                      final navigator = Navigator.of(context);
+                      final allowed = await GuestGate.require(
+                        context,
+                        widget.api,
+                        icon: Icons.confirmation_num_outlined,
+                        title: 'Masuk untuk memesan paket',
+                        message: 'Pesanan, pembayaran, dan e-tiket tersimpan di akun Anda. Masuk atau daftar terlebih dahulu.',
+                      );
+                      if (!allowed || !mounted) return;
                       final selectedGroup = (data.departureGroups.isNotEmpty &&
                               _selectedGroupIndex != null &&
                               _selectedGroupIndex! < data.departureGroups.length)
                           ? data.departureGroups[_selectedGroupIndex!]
                           : null;
 
-                      Navigator.push(
-                        context,
+                      navigator.push(
                         SmoothPageRoute(
                           page: BookingFormPage(
                             package: data,

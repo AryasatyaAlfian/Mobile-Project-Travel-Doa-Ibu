@@ -81,7 +81,35 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
   GeoCoordinate? _trackerLocation;
   GeoCoordinate? _deviceLocation;
 
+  /// Waktu fix GPS perangkat terakhir (timestamp dari GPS, bukan waktu terima).
+  DateTime? _deviceFixAt;
+
   GeoCoordinate? get _activeLocation => _deviceLocation ?? _trackerLocation;
+
+  /// Titik "Anda" di peta: posisi PALING BARU antara GPS perangkat dan
+  /// `last_location` server. GPS perangkat biasanya lebih baru (dulu marker
+  /// hanya memakai salinan server sehingga tertinggal sampai halaman dibuka ulang).
+  /// Saat izin lokasi ditolak / GPS mati, tidak ada titik yang ditampilkan seolah
+  /// posisi saat ini (QA A-41); lokasi terakhir tetap terbaca di kartu beserta umurnya.
+  GeoCoordinate? get _markerLocation {
+    if (_locationState == LocationTrackingState.permissionDenied ||
+        _locationState == LocationTrackingState.gpsDisabled) {
+      return null;
+    }
+    final device = _deviceLocation;
+    final server = _trackerLocation;
+    if (device == null) return server;
+    if (server == null) return device;
+    final deviceAt = _deviceFixAt;
+    final serverAt = _trackerFixAt;
+    if (deviceAt == null) return server;
+    if (serverAt == null) return device;
+    return deviceAt.isAfter(serverAt) ? device : server;
+  }
+
+  /// Lokasi anggota rombongan (dari server) diperbarui berkala selama peta tampil.
+  Timer? _trackerRefreshTimer;
+  bool _approximateWarned = false;
   String get _currentCoords =>
       _trackerLocation?.label ?? GeoCoordinate.unknownLabel;
 
@@ -169,6 +197,18 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     LocationTrackingService.instance.lastPosition.addListener(_onPositionUpdated);
     LocationTrackingService.instance.permissionPermanentlyDenied
         .addListener(_onPermissionFlagsChanged);
+    LocationTrackingService.instance.approximateOnly.addListener(_onApproximateChanged);
+    // Peta tampil: GPS cepat (5 detik) & lokasi rombongan diperbarui tiap 30 detik.
+    LocationTrackingService.instance.setHighFrequency(true);
+    _trackerRefreshTimer = Timer.periodic(widget.trackerRefreshMinInterval, (_) {
+      if (mounted && _tickerModeEnabled) _refreshTrackerInBackground();
+    });
+    final known = LocationTrackingService.instance.lastPosition.value;
+    if (known != null) {
+      _deviceLocation = GeoCoordinate.tryParse(known.latitude, known.longitude);
+      _deviceFixAt = known.timestamp;
+      _deviceAccuracyM = known.accuracy > 0 ? known.accuracy : null;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeStartLocation());
     WidgetsBinding.instance.addPostFrameCallback((_) => _resumePendingSos());
   }
@@ -255,6 +295,10 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     super.didChangeDependencies();
     final enabled = TickerMode.valuesOf(context).enabled;
     final becameActive = _didBuildOnce && enabled && !_tickerModeEnabled;
+    if (_didBuildOnce && enabled != _tickerModeEnabled) {
+      // Tab peta disembunyikan/ditampilkan lagi: sesuaikan interval GPS.
+      LocationTrackingService.instance.setHighFrequency(enabled);
+    }
     _tickerModeEnabled = enabled;
     _didBuildOnce = true;
     if (becameActive) {
@@ -271,8 +315,28 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     if (state == AppLifecycleState.resumed) {
+      LocationTrackingService.instance.setHighFrequency(_tickerModeEnabled);
       _refreshTrackerInBackground();
+    } else if (state == AppLifecycleState.paused) {
+      // Background: kembali ke interval hemat baterai.
+      LocationTrackingService.instance.setHighFrequency(false);
     }
+  }
+
+  /// Izin "Lokasi perkiraan" saja: titik bisa meleset beberapa kilometer.
+  void _onApproximateChanged() {
+    if (!mounted || _approximateWarned || !LocationTrackingService.instance.approximateOnly.value) return;
+    _approximateWarned = true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 8),
+        content: const Text('Lokasi akurat belum aktif, titik Anda bisa meleset beberapa kilometer.'),
+        action: SnackBarAction(
+          label: 'Aktifkan',
+          onPressed: () => LocationTrackingService.instance.openAppSettings(),
+        ),
+      ),
+    );
   }
 
   /// Refetch tracker dengan guard minimal [MapsPage.trackerRefreshMinInterval].
@@ -315,6 +379,7 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
       // Kartu dan marker tetap memakai `last_location` dari payload agar
       // UI, marker, dan server menunjuk titik yang sama.
       _deviceLocation = coordinate;
+      _deviceFixAt = pos.timestamp;
       _deviceAccuracyM = pos.accuracy > 0 ? pos.accuracy : null;
     });
   }
@@ -394,6 +459,9 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
     LocationTrackingService.instance.lastPosition.removeListener(_onPositionUpdated);
     LocationTrackingService.instance.permissionPermanentlyDenied
         .removeListener(_onPermissionFlagsChanged);
+    LocationTrackingService.instance.approximateOnly.removeListener(_onApproximateChanged);
+    LocationTrackingService.instance.setHighFrequency(false);
+    _trackerRefreshTimer?.cancel();
     _sosTimer?.cancel();
     super.dispose();
   }
@@ -853,14 +921,14 @@ class _MapsPageState extends State<MapsPage> with WidgetsBindingObserver {
                       builder: (context) => MapsTrackMuthawwifView(
                         api: widget.api,
                         groupId: _groupId,
-                        userLat: _trackerLocation?.latitude,
-                        userLng: _trackerLocation?.longitude,
+                        userLat: _markerLocation?.latitude,
+                        userLng: _markerLocation?.longitude,
                       ),
                     ),
                   );
                 },
-                userLat: _trackerLocation?.latitude,
-                userLng: _trackerLocation?.longitude,
+                userLat: _markerLocation?.latitude,
+                userLng: _markerLocation?.longitude,
                 peerMembers: _peerMembers,
                 onTapPeer: _showPeerDetail,
               ),

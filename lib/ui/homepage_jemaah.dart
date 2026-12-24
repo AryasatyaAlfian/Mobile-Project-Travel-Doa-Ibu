@@ -7,6 +7,7 @@ import '../services/travel_api.dart';
 import 'assistant/assistant_panel.dart';
 import 'assistant/mascot_launcher.dart';
 import 'package_detail_page.dart';
+import 'widgets/guest_gate.dart';
 
 /// Home page sesuai Figma "homepage" (lebar 402).
 /// Konten memakai koordinat Figma lalu di-scale mengikuti lebar layar
@@ -18,9 +19,13 @@ class HomepageJemaah extends StatefulWidget {
     this.onExplorePackages,
     this.onConsultation,
     this.onLogout,
+    this.isGuest = false,
   });
 
   final TravelApi api;
+
+  /// Mode tamu: sapaan umum & AI Assistant meminta login (layanan AI khusus akun).
+  final bool isGuest;
   final VoidCallback? onExplorePackages;
   final VoidCallback? onConsultation;
   final VoidCallback? onLogout;
@@ -148,7 +153,7 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
 
   @override
   Widget build(BuildContext context) {
-    final userName = TravelApi.currentUser?.name ?? 'Jemaah';
+    final userName = widget.isGuest ? 'Tamu' : (TravelApi.currentUser?.name ?? 'Jemaah');
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.dark,
@@ -158,12 +163,23 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
           // 57 (navbar) + margin + jarak aman: maskot tidak menutup navbar.
           padding: const EdgeInsets.only(bottom: 96, right: 4),
           child: MascotLauncher(
-            onOpen: () => showAssistantPanel(
-              context,
-              api: widget.api,
-              userName: TravelApi.currentUser?.name,
-              onViewPackages: widget.onExplorePackages,
-            ),
+            onOpen: () async {
+              // Hanya mode tamu yang diminta masuk; AI di backend khusus akun.
+              final allowed = !widget.isGuest || await GuestGate.require(
+                context,
+                widget.api,
+                icon: Icons.smart_toy_outlined,
+                title: 'Masuk untuk bertanya ke Asisten AI',
+                message: 'Asisten AI Doa Ibu tersedia untuk pengguna yang sudah masuk atau mendaftar.',
+              );
+              if (!allowed || !context.mounted) return;
+              showAssistantPanel(
+                context,
+                api: widget.api,
+                userName: TravelApi.currentUser?.name,
+                onViewPackages: widget.onExplorePackages,
+              );
+            },
           ),
         ),
         body: FutureBuilder<List<TravelPackage>>(
