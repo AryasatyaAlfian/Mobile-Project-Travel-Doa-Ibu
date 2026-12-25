@@ -35,6 +35,27 @@ void main() {
     expect(find.text('Dokumen apa saja yang diperlukan?'), findsOneWidget);
   });
 
+  testWidgets('keadaan awal panel sesuai frame Figma 669:1069', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: AssistantPanel(
+          api: _api((_) async => _json({'data': {}})),
+          userName: 'Zara',
+        ),
+      ),
+    ));
+    expect(find.text('Asisten AI Doa Ibu'), findsOneWidget);
+    expect(find.text('Online'), findsOneWidget);
+    expect(find.text('Hari ini'), findsOneWidget);
+    expect(
+      find.text("Assalamu'alaikum, Zara! Saya Asisten AI Doa Ibu. Ada yang bisa saya bantu seputar paket perjalanan Anda?"),
+      findsOneWidget,
+    );
+    expect(find.text('Pertanyaan yang sering ditanyakan'), findsOneWidget);
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.decoration?.hintText, 'Tulis pertanyaan Anda…');
+  });
+
   testWidgets('jawaban answered tampil sebagai bubble asisten', (tester) async {
     final api = _api((req) async => _json({
           'data': {

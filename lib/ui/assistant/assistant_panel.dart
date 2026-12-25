@@ -235,7 +235,6 @@ class _AssistantPanelState extends State<AssistantPanel> {
   }
 
   Widget _header() {
-    final name = widget.userName?.trim();
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 14, 8, 12),
       child: Row(
@@ -252,9 +251,9 @@ class _AssistantPanelState extends State<AssistantPanel> {
                   children: [
                     Container(width: 7, height: 7, decoration: const BoxDecoration(color: Color(0xFF34A853), shape: BoxShape.circle)),
                     const SizedBox(width: 5),
-                    Text(
-                      name == null || name.isEmpty ? 'Online' : 'Online · $name',
-                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                    const Text(
+                      'Online',
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),
                   ],
                 ),
@@ -272,22 +271,34 @@ class _AssistantPanelState extends State<AssistantPanel> {
   }
 
   Widget _emptyState() {
+    final name = widget.userName?.trim();
+    final greeting = (name != null && name.isNotEmpty)
+        ? "Assalamu'alaikum, $name! Saya Asisten AI Doa Ibu. Ada yang bisa saya bantu seputar paket perjalanan Anda?"
+        : "Assalamu'alaikum! Saya Asisten AI Doa Ibu. Ada yang bisa saya bantu seputar paket perjalanan Anda?";
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Text(
-          widget.userName?.trim().isNotEmpty == true
-              ? 'Assalamualaikum, ${widget.userName!.trim()}. Ada yang bisa dibantu?'
-              : 'Ada yang bisa dibantu?',
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        // Figma 669:1069: pemisah tanggal "Hari ini" lalu sapaan sebagai bubble asisten.
+        Center(
+          child: Text(
+            'Hari ini',
+            style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
+          ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 10),
+        _bubble(_Bubble.assistant(greeting)),
+        const SizedBox(height: 10),
         Text(
           'Tanyakan seputar manasik, doa, jadwal, hotel, atau paket. Jangan kirim dokumen pribadi (paspor/NIK) ke asisten.',
           style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700),
         ),
         if (kAssistantSuggestions.isNotEmpty) ...[
           const SizedBox(height: 16),
+          Text(
+            'Pertanyaan yang sering ditanyakan',
+            style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+          ),
+          const SizedBox(height: 8),
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -500,7 +511,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                 textInputAction: TextInputAction.newline,
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
-                  hintText: 'Tulis pertanyaan Anda...',
+                  hintText: 'Tulis pertanyaan Anda…',
                   counterText: '',
                   isDense: true,
                   contentPadding:
