@@ -189,7 +189,7 @@ class _RegisterPageState extends State<RegisterPage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Akun Anda telah berhasil dibuat. Silakan masuk menggunakan akun baru Anda.',
+                'Akun Anda telah berhasil dibuat. Anda sudah masuk dan siap menjelajahi aplikasi.',
                 textAlign: TextAlign.center,
                 style: GoogleFonts.poppins(
                   fontSize: 13,

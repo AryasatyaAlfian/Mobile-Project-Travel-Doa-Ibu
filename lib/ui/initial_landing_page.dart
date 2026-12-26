@@ -84,16 +84,19 @@ class _InitialLandingPageState extends State<InitialLandingPage> {
       return;
     }
 
-    Navigator.push(
-      context,
+    // Tangkap navigator sebelum push: begitu registrasi berhasil, sesi tersimpan
+    // dan RootNavigation mengganti halaman ini dengan beranda, sehingga context
+    // State ini bisa sudah tidak aktif ketika callback sukses dipanggil.
+    final navigator = Navigator.of(context);
+    navigator.push(
       _createRoute(
         RegisterPage(
           api: api,
           onGoogleSignInSuccess: widget.onAuthenticated ?? widget.onStart,
-          onRegisterSuccess: () {
-            Navigator.pop(context);
-            _handleLogin();
-          },
+          // Registrasi sudah membuat sesi (token disimpan TravelApi.register),
+          // jadi "Masuk Sekarang" cukup menutup rute daftar dan beranda yang
+          // tampil di bawahnya langsung terlihat.
+          onRegisterSuccess: () => navigator.popUntil((route) => route.isFirst),
         ),
       ),
     );
