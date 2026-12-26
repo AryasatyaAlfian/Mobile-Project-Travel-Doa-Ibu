@@ -57,9 +57,13 @@ class AdminSosAlertDialog extends StatelessWidget {
           ],
         ),
         padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
+        // Layar pendek (mis. 360x640 dp) tidak muat satu kolom penuh: tanpa
+        // scroll, isi meluap ~94 px dan tombol "Tangani Laporan" berada di
+        // luar kotak dialog sehingga tidak bisa ditekan.
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
             // 1. Icon Berdenyut Merah
             Container(
               width: 88,
@@ -235,7 +239,8 @@ class AdminSosAlertDialog extends StatelessWidget {
                   child: const Text('Semua laporan SOS'),
                 ),
               ),
-          ],
+            ],
+          ),
         ),
       ),
     );
