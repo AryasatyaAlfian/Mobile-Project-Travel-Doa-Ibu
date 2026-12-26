@@ -37,8 +37,9 @@ class LocationPermissionState {
 
 /// Mengelola izin, pembacaan GPS, dan pengiriman lokasi berkala.
 ///
-/// Stream memakai foreground notification Android; saat aplikasi di background
-/// proses tetap hidup dan interval pengiriman dijaga sekitar 20 detik.
+/// Stream memakai foreground notification Android dan Fused Location Provider.
+/// Interval GPS 5 detik saat peta tampil ([setHighFrequency]), 20 detik selain itu;
+/// pengiriman ke server dibatasi minimal 15 detik sekali (SRS: maks. 30 detik).
 ///
 /// Pemulihan: status layanan GPS selalu didengarkan. Saat GPS dimatikan,
 /// subscription posisi dibuang (bukan dibiarkan mati diam-diam); saat GPS
@@ -52,6 +53,9 @@ class LocationTrackingService with WidgetsBindingObserver {
         _openSettings = _defaultOpenSettings,
         _serviceStatusStreamFactory = _defaultServiceStatusStream,
         _positionStreamFactory = _defaultPositionStream,
+        _lastKnownPosition = _defaultLastKnownPosition,
+        _currentPosition = _defaultCurrentPosition,
+        _accuracyStatus = _defaultAccuracyStatus,
         _reportStatus = null,
         _requestAuxiliaryPermissions = true,
         retryBaseDelay = const Duration(seconds: 5),
@@ -67,6 +71,9 @@ class LocationTrackingService with WidgetsBindingObserver {
     required Stream<Position> Function(LocationSettings settings) positionStream,
     required Future<void> Function(String state) reportStatus,
     Future<bool> Function()? openSettings,
+    Future<Position?> Function()? lastKnownPosition,
+    Future<Position?> Function()? currentPosition,
+    Future<LocationAccuracyStatus> Function()? accuracyStatus,
     this.retryBaseDelay = const Duration(milliseconds: 10),
     this.permissionPromptDebounce = const Duration(milliseconds: 10),
   })  : _serviceEnabledCheck = serviceEnabled,
@@ -74,6 +81,9 @@ class LocationTrackingService with WidgetsBindingObserver {
         _openSettings = openSettings ?? _defaultOpenSettings,
         _serviceStatusStreamFactory = serviceStatusStream,
         _positionStreamFactory = positionStream,
+        _lastKnownPosition = lastKnownPosition ?? _noPosition,
+        _currentPosition = currentPosition ?? _noPosition,
+        _accuracyStatus = accuracyStatus ?? _alwaysPrecise,
         _reportStatus = reportStatus,
         _requestAuxiliaryPermissions = false;
 
@@ -87,12 +97,25 @@ class LocationTrackingService with WidgetsBindingObserver {
   final ValueNotifier<Position?> lastFix = ValueNotifier<Position?>(null);
   final ValueNotifier<DateTime?> lastServerAt = ValueNotifier<DateTime?>(null);
 
+  /// True bila pengguna hanya memberi izin "Lokasi perkiraan" (Android 12+/iOS):
+  /// titik bisa meleset hingga beberapa kilometer. UI menawarkan "Lokasi akurat".
+  final ValueNotifier<bool> approximateOnly = ValueNotifier<bool>(false);
+
+  /// Interval & jarak minimal pembaruan GPS.
+  /// - Peta terbuka di layar  : cepat (5 detik) supaya titik "Anda" mengikuti gerakan.
+  /// - Selain itu / background: hemat baterai (20 detik), seperti sebelumnya.
+  static const Duration fastInterval = Duration(seconds: 5);
+  static const Duration normalInterval = Duration(seconds: 20);
+
   final Future<bool> Function() _serviceEnabledCheck;
   final Future<LocationPermissionState> Function({required bool request})
       _permissionAccess;
   final Future<bool> Function() _openSettings;
   final Stream<ServiceStatus> Function() _serviceStatusStreamFactory;
   final Stream<Position> Function(LocationSettings settings) _positionStreamFactory;
+  final Future<Position?> Function() _lastKnownPosition;
+  final Future<Position?> Function() _currentPosition;
+  final Future<LocationAccuracyStatus> Function() _accuracyStatus;
   final Future<void> Function(String state)? _reportStatus;
   final bool _requestAuxiliaryPermissions;
 
@@ -126,6 +149,7 @@ class LocationTrackingService with WidgetsBindingObserver {
   int _retryAttempt = 0;
   DateTime? _lastAttempt;
   bool _observingLifecycle = false;
+  bool _highFrequency = false;
 
   bool _permissionGranted = false;
   bool _permissionPromptInFlight = false;
@@ -134,6 +158,68 @@ class LocationTrackingService with WidgetsBindingObserver {
   bool _auxPermissionsRequested = false;
 
   bool get isRunning => _subscription != null;
+
+  bool get isHighFrequency => _highFrequency;
+
+  /// Dipanggil halaman peta: true saat peta tampil di layar, false saat ditutup /
+  /// aplikasi ke background. Stream dibuka ulang dengan interval yang sesuai
+  /// (tanpa dialog izin apa pun).
+  void setHighFrequency(bool enabled) {
+    if (_highFrequency == enabled) return;
+    _highFrequency = enabled;
+    if (_started && isRunning) _requestAcquire(immediate: true);
+  }
+
+  LocationSettings _settings() {
+    return AndroidSettings(
+      accuracy: LocationAccuracy.high,
+      // Fused Location Provider (default geolocator): GPS + Wi-Fi + seluler + posisi tersimpan.
+      // Dulu dipaksa LocationManager (GPS murni) sehingga fix pertama bisa butuh
+      // puluhan detik sampai menit, dan sering gagal di dalam gedung.
+      forceLocationManager: false,
+      // 0 = tetap berkala walau jemaah diam (SRS: lokasi terkirim maks. tiap 30 detik).
+      distanceFilter: 0,
+      intervalDuration: _highFrequency ? fastInterval : normalInterval,
+      foregroundNotificationConfig: const ForegroundNotificationConfig(
+        notificationTitle: 'Doa Ibu — lokasi aktif',
+        notificationText: 'Lokasi dikirim berkala untuk keselamatan jemaah.',
+        notificationChannelName: 'Pelacakan Lokasi',
+        enableWakeLock: true,
+        setOngoing: true,
+      ),
+    );
+  }
+
+  /// Posisi cepat saat pelacakan dimulai, sebelum stream mengirim fix pertama:
+  /// 1) posisi terakhir yang diketahui HP (seketika, hanya untuk tampilan — tidak
+  ///    dikirim ke server karena bisa saja sudah lama);
+  /// 2) satu pembacaan posisi saat ini (maks. 10 detik) yang diproses seperti fix biasa.
+  Future<void> _primeQuickFix(int generation) async {
+    try {
+      final known = await _lastKnownPosition();
+      if (known != null && _started && generation == _generation && lastPosition.value == null) {
+        lastPosition.value = known;
+      }
+    } catch (_) {}
+    try {
+      final current = await _currentPosition();
+      if (current == null || !_started || generation != _generation) return;
+      final existing = lastFix.value?.timestamp;
+      if (existing == null || current.timestamp.isAfter(existing)) {
+        await _onPosition(current);
+      }
+    } catch (_) {
+      // Timeout / tanpa sinyal: stream tetap berjalan dan akan mengirim fix berikutnya.
+    }
+  }
+
+  Future<void> _checkAccuracyStatus() async {
+    try {
+      approximateOnly.value = await _accuracyStatus() == LocationAccuracyStatus.reduced;
+    } catch (_) {
+      approximateOnly.value = false;
+    }
+  }
 
   /// Dipanggil hanya oleh aksi eksplisit user atau alur start yang sudah
   /// disetujui. [userInitiated] = false berarti cek status saja tanpa dialog.
@@ -303,22 +389,16 @@ class LocationTrackingService with WidgetsBindingObserver {
       await _cancelPositionStream();
       if (!_started || generation != _generation) return;
 
-      state.value = LocationTrackingState.acquiring;
-      _subscription = _positionStreamFactory(
-        AndroidSettings(
-          accuracy: LocationAccuracy.bestForNavigation,
-          forceLocationManager: true,
-          distanceFilter: 0,
-          intervalDuration: const Duration(seconds: 20),
-          foregroundNotificationConfig: const ForegroundNotificationConfig(
-            notificationTitle: 'Doa Ibu — lokasi aktif',
-            notificationText: 'Lokasi dikirim berkala untuk keselamatan jemaah.',
-            notificationChannelName: 'Pelacakan Lokasi',
-            enableWakeLock: true,
-            setOngoing: true,
-          ),
-        ),
-      ).listen(_onPosition, onError: _onStreamError, cancelOnError: false);
+      if (state.value != LocationTrackingState.running) {
+        state.value = LocationTrackingState.acquiring;
+      }
+      _subscription = _positionStreamFactory(_settings())
+          .listen(_onPosition, onError: _onStreamError, cancelOnError: false);
+      unawaited(_checkAccuracyStatus());
+      if (lastFix.value == null ||
+          DateTime.now().difference(lastFix.value!.timestamp) > const Duration(seconds: 60)) {
+        unawaited(_primeQuickFix(generation));
+      }
     } catch (e) {
       if (!_started || generation != _generation) return;
       lastError.value = e.toString();
@@ -481,3 +561,18 @@ Stream<ServiceStatus> _defaultServiceStatusStream() => Geolocator.getServiceStat
 
 Stream<Position> _defaultPositionStream(LocationSettings settings) =>
     Geolocator.getPositionStream(locationSettings: settings);
+
+Future<Position?> _defaultLastKnownPosition() => Geolocator.getLastKnownPosition();
+
+Future<Position?> _defaultCurrentPosition() => Geolocator.getCurrentPosition(
+      locationSettings: AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 10),
+      ),
+    );
+
+Future<LocationAccuracyStatus> _defaultAccuracyStatus() => Geolocator.getLocationAccuracy();
+
+Future<Position?> _noPosition() async => null;
+
+Future<LocationAccuracyStatus> _alwaysPrecise() async => LocationAccuracyStatus.precise;

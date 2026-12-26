@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
@@ -39,11 +40,26 @@ class GoogleSignInAuthService implements GoogleAuthService {
   Future<void>? _initialization;
   Future<String?>? _pending;
 
+  /// Ditampilkan saat Google mengembalikan "dibatalkan". Android Credential Manager memakai sinyal
+  /// yang sama untuk pengguna yang menutup dialog DAN untuk Google yang menolak setelah akun dipilih
+  /// (biasanya SHA-1/package APK belum terdaftar), jadi pesannya harus mencakup keduanya.
+  static const cancelledMessage =
+      'Login Google dibatalkan atau ditolak oleh Google. Jika Anda sudah memilih akun tetapi tetap gagal, '
+      'silakan masuk dengan email & password atau hubungi admin travel.';
+
   static const _configurationError = GoogleAuthException(
     'Konfigurasi login Google belum sesuai. Hubungi pengelola aplikasi.',
   );
   static const _platformError = GoogleAuthException(
     'Layanan Google tidak tersedia di perangkat ini. Periksa Google Play Services.',
+  );
+
+  /// Google Play Services bisa ada, tetapi package + SHA-1 APK belum terdaftar
+  /// sebagai Android OAuth client. Jangan dilaporkan sebagai "Play Services
+  /// tidak tersedia": itu menyesatkan dan menyembunyikan akar masalahnya.
+  static const _providerConfigurationError = GoogleAuthException(
+    'Login Google belum siap pada build ini (konfigurasi OAuth tidak cocok). '
+    'Periksa Google Play Services, atau laporkan versi aplikasi ini ke pengelola.',
   );
   static const _unknownError = GoogleAuthException(
     'Gagal melakukan autentikasi Google. Silakan coba lagi.',
@@ -77,12 +93,15 @@ class GoogleSignInAuthService implements GoogleAuthService {
     } on GoogleAuthException {
       rethrow;
     } on GoogleSignInException catch (e) {
+      // Diagnosis lewat `adb logcat -s flutter`: kode & alasan dari Google (tanpa token/data akun).
+      debugPrint('[GoogleSignIn] gagal: code=${e.code.name} description=${e.description}');
       switch (e.code) {
         case GoogleSignInExceptionCode.canceled:
           return null;
         case GoogleSignInExceptionCode.clientConfigurationError:
           throw _configurationError;
         case GoogleSignInExceptionCode.providerConfigurationError:
+          throw _providerConfigurationError;
         case GoogleSignInExceptionCode.uiUnavailable:
           throw _platformError;
         case GoogleSignInExceptionCode.interrupted:
@@ -95,6 +114,7 @@ class GoogleSignInAuthService implements GoogleAuthService {
     } on MissingPluginException {
       throw _platformError;
     } on PlatformException catch (e) {
+      debugPrint('[GoogleSignIn] PlatformException: code=${e.code} message=${e.message}');
       if (e.code == 'network_error') {
         throw const GoogleAuthException(
           'Tidak dapat terhubung ke Google. Periksa koneksi internet Anda.',

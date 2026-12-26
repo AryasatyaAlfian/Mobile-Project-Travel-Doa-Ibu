@@ -65,23 +65,102 @@ class AssistantApi {
     }
     if (qaFixture) return _fixtureReply(text);
     try {
+      // Kontrak stateless: HANYA pertanyaan saat ini yang dikirim. Profil,
+      // dokumen, NIK/paspor, lokasi, dan data SOS tidak pernah ikut.
       final res = await _client.post('/assistant/chat', {'message': text});
       final data = (res['data'] as Map?)?.cast<String, dynamic>() ?? res;
       return AssistantReply.fromJson(data);
     } on ApiException catch (e) {
       if (e.statusCode == 503) {
+        final serverMessage = e.message.trim();
         return AssistantReply(
           status: AssistantStatus.unavailable,
-          message: e.message.isNotEmpty
-              ? e.message
-              : AssistantReply.unavailableFallback.message,
+          message: serverMessage.isEmpty ||
+                  serverMessage == 'Terjadi kesalahan (503).'
+              ? AssistantReply.unavailableFallback.message
+              : serverMessage,
           escalation: true,
           reason: e.errorCode,
         );
       }
-      rethrow;
+      throw _serviceError(e);
     }
   }
+
+  /// Menerjemahkan error HTTP/transport menjadi pesan yang aman ditampilkan.
+  /// Tidak pernah menyalin pesan server untuk 401/403/5xx (bisa memuat detail
+  /// internal); 422 memakai pesan validasi karena memang untuk pengguna.
+  /// Semua error ini TIDAK membuka eskalasi WhatsApp.
+  static AssistantServiceException _serviceError(ApiException e) {
+    final code = e.statusCode;
+    switch (code) {
+      case 401:
+        return const AssistantServiceException(
+          'Sesi Anda berakhir. Silakan masuk kembali.',
+          statusCode: 401,
+        );
+      case 403:
+        return const AssistantServiceException(
+          'Akun ini tidak memiliki akses ke Asisten AI.',
+          statusCode: 403,
+        );
+      case 408:
+        return const AssistantServiceException(
+          'Server tidak merespons. Coba lagi.',
+          statusCode: 408,
+        );
+      case 422:
+        final fieldErrors = e.errors['message'];
+        final validation = fieldErrors != null && fieldErrors.isNotEmpty
+            ? fieldErrors.first
+            : e.message;
+        return AssistantServiceException(validation, statusCode: 422);
+      case 429:
+        final wait = e.retryAfterSeconds;
+        return AssistantServiceException(
+          wait != null && wait > 0
+              ? 'Terlalu banyak pertanyaan. Coba lagi dalam $wait detik.'
+              : 'Terlalu banyak pertanyaan. Coba lagi beberapa saat.',
+          statusCode: 429,
+          retryAfterSeconds: wait,
+        );
+      default:
+        if (code == null) {
+          // Timeout/kegagalan transport dari ApiClient tidak membawa status.
+          return const AssistantServiceException(
+            'Tidak dapat menghubungi server. Periksa koneksi lalu coba lagi.',
+          );
+        }
+        if (code >= 500) {
+          return AssistantServiceException(
+            'Asisten AI sedang bermasalah. Coba lagi beberapa saat.',
+            statusCode: code,
+          );
+        }
+        return AssistantServiceException(
+          'Permintaan asisten gagal ($code). Coba lagi.',
+          statusCode: code,
+        );
+    }
+  }
+}
+
+/// Error tak terduga saat memanggil asisten (HTTP 401/403/408/422/429/5xx
+/// selain 503, atau transport). Pesan sudah aman ditampilkan dan tidak
+/// dianggap sebagai alasan eskalasi WhatsApp.
+class AssistantServiceException implements Exception {
+  const AssistantServiceException(
+    this.message, {
+    this.statusCode,
+    this.retryAfterSeconds,
+  });
+
+  final String message;
+  final int? statusCode;
+  final int? retryAfterSeconds;
+
+  @override
+  String toString() => message;
 }
 
 class AssistantInputException implements Exception {

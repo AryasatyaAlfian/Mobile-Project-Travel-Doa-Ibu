@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -12,8 +13,7 @@ class MuthawwifGuardPage extends StatefulWidget {
   const MuthawwifGuardPage({
     super.key,
     required this.api,
-    this.onBackToHome,
-  });
+    this.onBackToHome});
 
   final TravelApi api;
   final VoidCallback? onBackToHome;
@@ -44,7 +44,8 @@ class _MuthawwifGuardPageState extends State<MuthawwifGuardPage> {
   }
 
   /// Simulasi Persona Testing: Menguji langsung akun Zara (dengan muthawwif) vs Nadia (tanpa muthawwif)
-  Future<void> _testLoginPersona({required String email, required String password}) async {
+  Future<void> _testLoginPersona({required String email, required String password,
+  }) async {
     setState(() => _isSwitchingPersona = true);
     try {
       final user = await widget.api.login(email, password);
@@ -59,8 +60,15 @@ class _MuthawwifGuardPageState extends State<MuthawwifGuardPage> {
         ),
       );
       _refresh();
-    } catch (_) {
-      // Fallback simulasi jika seeder backend belum di-run oleh tim Backend
+    } catch (error) {
+      if (!kDebugMode) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Login persona uji gagal: $error')),
+          );
+        }
+        return;
+      }
       if (!mounted) return;
       final isNadia = email.contains('nadia');
       final name = isNadia ? 'Nadia Putri' : 'Zara Anselma';
@@ -84,7 +92,8 @@ class _MuthawwifGuardPageState extends State<MuthawwifGuardPage> {
             yearsExperience: 8,
             languages: ['Indonesia', 'Arab', 'Inggris'],
             bio: 'Muthawwif bersertifikasi Kemenag RI dengan pengalaman membimbing lebih dari 50 rombongan jemaah Umrah dan Haji Khusus.',
-          )); // Zara: ada muthawwif (200)
+          ),
+          ); // Zara: ada muthawwif (200)
         }
       });
 
@@ -119,7 +128,8 @@ class _MuthawwifGuardPageState extends State<MuthawwifGuardPage> {
         elevation: 0,
         centerTitle: true,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Color(0xFF1E293B), size: 20),
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Color(0xFF1E293B), size: 20,
+          ),
           onPressed: () {
             if (widget.onBackToHome != null) {
               widget.onBackToHome!();
@@ -192,7 +202,8 @@ class _MuthawwifGuardPageState extends State<MuthawwifGuardPage> {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: const Color(0xFFFEF3C7),
-                    border: Border.all(color: const Color(0xFFFDE68A), width: 2),
+                    border: Border.all(color: const Color(0xFFFDE68A), width: 2,
+                    ),
                   ),
                   child: const Icon(
                     Icons.lock_clock_rounded,
@@ -216,7 +227,8 @@ class _MuthawwifGuardPageState extends State<MuthawwifGuardPage> {
 
                 // Status Badge
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF1F5F9),
                     borderRadius: BorderRadius.circular(9999),
@@ -372,8 +384,10 @@ class _MuthawwifGuardPageState extends State<MuthawwifGuardPage> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    _buildInfoColumn('Pengalaman', '${muthawwif.yearsExperience ?? 5}+ Tahun'),
-                    Container(height: 36, width: 1, color: const Color(0xFFE2E8F0)),
+                    _buildInfoColumn('Pengalaman', '${muthawwif.yearsExperience ?? 5}+ Tahun',
+                    ),
+                    Container(height: 36, width: 1, color: const Color(0xFFE2E8F0),
+                    ),
                     _buildInfoColumn(
                       'Bahasa',
                       muthawwif.languages.isNotEmpty ? muthawwif.languages.join(', ') : 'ID, AR',
@@ -412,10 +426,12 @@ class _MuthawwifGuardPageState extends State<MuthawwifGuardPage> {
                         ),
                       );
                     },
-                    icon: const Icon(Icons.chat_bubble_outline_rounded, size: 20),
+                    icon: const Icon(Icons.chat_bubble_outline_rounded, size: 20,
+                    ),
                     label: Text(
                       'Konsultasi dengan Muthawwif',
-                      style: GoogleFonts.poppins(fontWeight: FontWeight.w700, fontSize: 14),
+                      style: GoogleFonts.poppins(fontWeight: FontWeight.w700, fontSize: 14,
+                      ),
                     ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF4E9FE5),
@@ -444,7 +460,8 @@ class _MuthawwifGuardPageState extends State<MuthawwifGuardPage> {
       children: [
         Text(
           label,
-          style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF64748B)),
+          style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF64748B),
+          ),
         ),
         const SizedBox(height: 4),
         Text(
@@ -466,14 +483,16 @@ class _MuthawwifGuardPageState extends State<MuthawwifGuardPage> {
       decoration: BoxDecoration(
         color: const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFCBD5E1), style: BorderStyle.solid),
+        border: Border.all(color: const Color(0xFFCBD5E1), style: BorderStyle.solid,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.science_outlined, size: 18, color: Color(0xFF475569)),
+              const Icon(Icons.science_outlined, size: 18, color: Color(0xFF475569),
+              ),
               const SizedBox(width: 8),
               Text(
                 'Panel Uji Route Guard (Sprint 1)',
@@ -488,7 +507,8 @@ class _MuthawwifGuardPageState extends State<MuthawwifGuardPage> {
           const SizedBox(height: 8),
           Text(
             'Uji perpindahan kondisi jemaah memiliki muthawwif (Zara) vs tanpa muthawwif (Nadia):',
-            style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF64748B)),
+            style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF64748B),
+            ),
           ),
           const SizedBox(height: 12),
           Row(
@@ -501,12 +521,14 @@ class _MuthawwifGuardPageState extends State<MuthawwifGuardPage> {
                   ),
                   style: OutlinedButton.styleFrom(
                     side: const BorderSide(color: Color(0xFFD97706)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                   child: Text(
                     'Uji Nadia\n(Tanpa Muthawwif)',
                     textAlign: TextAlign.center,
-                    style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFFD97706)),
+                    style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFFD97706),
+                    ),
                   ),
                 ),
               ),
@@ -519,12 +541,14 @@ class _MuthawwifGuardPageState extends State<MuthawwifGuardPage> {
                   ),
                   style: OutlinedButton.styleFrom(
                     side: const BorderSide(color: Color(0xFF4E9FE5)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                   child: Text(
                     'Uji Zara\n(Ada Muthawwif)',
                     textAlign: TextAlign.center,
-                    style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF4E9FE5)),
+                    style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF4E9FE5),
+                    ),
                   ),
                 ),
               ),

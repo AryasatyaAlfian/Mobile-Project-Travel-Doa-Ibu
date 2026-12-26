@@ -6,10 +6,12 @@ import 'core/api_config.dart';
 import 'core/app_colors.dart';
 import 'core/app_theme.dart';
 import 'core/breakpoints.dart';
+import 'core/guest_session.dart';
 import 'core/storage/app_storage.dart';
 import 'models/models.dart';
 import 'services/travel_api.dart';
 import 'ui/admin_shell_page.dart';
+import 'ui/contact_page.dart';
 import 'ui/homepage_jemaah.dart';
 import 'ui/initial_landing_page.dart';
 import 'ui/maps_page.dart';
@@ -18,6 +20,7 @@ import 'ui/package_detail_page.dart';
 import 'ui/profile_page.dart';
 import 'ui/ticket_page.dart';
 import 'ui/widgets/floating_nav_metrics.dart';
+import 'ui/widgets/guest_gate.dart';
 import 'ui/widgets/responsive_shell.dart';
 import 'ui/widgets/skeleton_view.dart';
 
@@ -77,13 +80,17 @@ class _RootNavigationState extends State<RootNavigation> {
   late bool _hasEnteredApp;
   bool _isRestoringSession = false;
 
+  /// Mode tamu: menjelajah tanpa akun (fitur khusus akun dikunci di MainScreen).
+  late bool _isGuest;
+
   @override
   void initState() {
     super.initState();
     TravelApi.userNotifier.addListener(_onUserChanged);
 
     final hasToken = widget.api.client.token != null && widget.api.client.token!.isNotEmpty;
-    _hasEnteredApp = hasToken || widget.api.user != null;
+    _isGuest = !hasToken && GuestSession.isActive;
+    _hasEnteredApp = hasToken || widget.api.user != null || _isGuest;
 
     if (hasToken) {
       if (widget.api.user == null) {
@@ -113,9 +120,30 @@ class _RootNavigationState extends State<RootNavigation> {
   void _onUserChanged() {
     if (mounted) {
       setState(() {
-        _hasEnteredApp = TravelApi.currentUser != null;
+        if (TravelApi.currentUser != null) {
+          // Tamu yang baru login/daftar keluar dari mode tamu.
+          _isGuest = false;
+          GuestSession.exit();
+        }
+        _hasEnteredApp = TravelApi.currentUser != null || _isGuest;
       });
     }
+  }
+
+  void _enterGuestMode() {
+    GuestSession.enter();
+    setState(() {
+      _isGuest = true;
+      _hasEnteredApp = true;
+    });
+  }
+
+  void _backToWelcome() {
+    GuestSession.exit();
+    setState(() {
+      _isGuest = false;
+      _hasEnteredApp = false;
+    });
   }
 
   @override
@@ -143,6 +171,7 @@ class _RootNavigationState extends State<RootNavigation> {
         api: widget.api,
         onStart: () => setState(() => _hasEnteredApp = true),
         onAuthenticated: () => setState(() => _hasEnteredApp = true),
+        onExploreAsGuest: _enterGuestMode,
       );
     }
 
@@ -180,9 +209,8 @@ class _RootNavigationState extends State<RootNavigation> {
     // Role Jemaah / User biasa (atau Guest) masuk ke landing page user
     return MainScreen(
       api: widget.api,
-      onBackToWelcome: () => setState(() {
-        _hasEnteredApp = false;
-      }),
+      isGuest: _isGuest && user == null,
+      onBackToWelcome: _backToWelcome,
     );
   }
 }
@@ -194,10 +222,14 @@ class MainScreen extends StatefulWidget {
     this.onBackToWelcome,
     this.initialIndex = 0,
     this.initialTicketId,
+    this.isGuest = false,
   });
 
   final TravelApi api;
   final VoidCallback? onBackToWelcome;
+
+  /// Mode tamu: Tiket, Peta/SOS, dan Profil diganti ajakan masuk/daftar.
+  final bool isGuest;
   final int initialIndex;
   final String? initialTicketId;
 
@@ -217,10 +249,13 @@ class _MainScreenState extends State<MainScreen> {
   @override
   Widget build(BuildContext context) {
     Widget currentBody;
-    if (_currentIndex == 0) {
+    if (widget.isGuest && _currentIndex != 0) {
+      currentBody = _buildGuestTab(_currentIndex);
+    } else if (_currentIndex == 0) {
       currentBody = HomepageJemaah(
         api: widget.api,
-        onExplorePackages: () => setState(() => _currentIndex = 1),
+        isGuest: widget.isGuest,
+        onExplorePackages: () => setState(() => _currentIndex = widget.isGuest ? 0 : 1),
         onConsultation: () => setState(() => _currentIndex = 2),
         onLogout: () {
           widget.api.logout();
@@ -302,6 +337,55 @@ class _MainScreenState extends State<MainScreen> {
         ),
       ),
     );
+  }
+
+  /// Isi tab khusus akun saat mode tamu.
+  Widget _buildGuestTab(int index) {
+    switch (index) {
+      case 1:
+        return GuestLockedView(
+          key: const ValueKey('guest_ticket_tab'),
+          api: widget.api,
+          icon: Icons.confirmation_num_outlined,
+          title: 'Masuk untuk melihat tiket Anda',
+          message: 'Pesanan, status pembayaran, dan e-tiket tersedia setelah Anda masuk atau mendaftar.',
+        );
+      case 2:
+        return GuestLockedView(
+          key: const ValueKey('guest_maps_tab'),
+          api: widget.api,
+          icon: Icons.map_outlined,
+          title: 'Peta & SOS khusus jemaah',
+          message: 'Pelacakan rombongan, kontak muthawwif, dan tombol darurat SOS tersedia untuk jemaah yang sudah terdaftar.',
+        );
+      default:
+        return GuestLockedView(
+          key: const ValueKey('guest_profile_tab'),
+          api: widget.api,
+          icon: Icons.person_outline,
+          title: 'Masuk ke akun Anda',
+          message: 'Kelola profil, dokumen, visa, dan paket favorit setelah masuk atau mendaftar.',
+          extraAction: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(builder: (_) => ContactPage(api: widget.api)),
+                ),
+                style: TextButton.styleFrom(foregroundColor: const Color(0xFF1F1F1F)),
+                child: const Text('Hubungi Kami'),
+              ),
+              if (widget.onBackToWelcome != null)
+                TextButton(
+                  onPressed: widget.onBackToWelcome,
+                  style: TextButton.styleFrom(foregroundColor: const Color(0xFF64748B)),
+                  child: const Text('Kembali ke halaman awal'),
+                ),
+            ],
+          ),
+        );
+    }
   }
 
   Widget _buildNavIcon(int index, IconData inactiveIcon, IconData activeIcon) {
@@ -444,16 +528,24 @@ class _PackageListPageState extends State<PackageListPage> {
     _fetchPackages();
   }
 
+  String? _resolveCategorySlug(String? cat) {
+    if (cat == null || cat == 'Semua') return null;
+    final lower = cat.toLowerCase();
+    if (lower.contains('umrah') || lower.contains('haji')) return 'paket-umrah';
+    if (lower.contains('domestik')) return 'wisata-domestik';
+    if (lower.contains('internasional') || lower.contains('halal')) return 'wisata-internasional';
+    return lower;
+  }
+
   void _fetchPackages() {
     _future = _loadPackages();
   }
 
   Future<Paginated<TravelPackage>> _loadPackages() async {
     final query = _searchController.text.trim();
-    return widget.api.packages(
+    return widget.api.fetchAllPackages(
       search: query.isEmpty ? null : query,
       category: await _categorySlug(),
-      perPage: 50,
     );
   }
 
@@ -468,7 +560,7 @@ class _PackageListPageState extends State<PackageListPage> {
         categories = await widget.api.categories();
         _categories = categories;
       } catch (_) {
-        return null;
+        return _resolveCategorySlug(label);
       }
     }
 
@@ -477,7 +569,7 @@ class _PackageListPageState extends State<PackageListPage> {
       final name = category.name.toLowerCase();
       if (name.contains(needle) || needle.contains(name)) return category.slug;
     }
-    return null;
+    return _resolveCategorySlug(label);
   }
 
   Future<void> _refresh() async {

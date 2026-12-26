@@ -14,6 +14,7 @@ import 'package:mobile_project_doa_ibu/ui/homepage_jemaah.dart';
 import 'package:mobile_project_doa_ibu/ui/maps_page.dart';
 import 'package:mobile_project_doa_ibu/ui/profile_page.dart';
 import 'package:mobile_project_doa_ibu/ui/sos/sos_pages.dart';
+import 'package:mobile_project_doa_ibu/ui/assistant/mascot_launcher.dart';
 
 TravelApi _api(Future<http.Response> Function(http.Request) handler) => TravelApi(
       ApiClient(httpClient: MockClient(handler), baseUrl: 'https://staging.test/api/v1'),
@@ -147,7 +148,9 @@ void main() {
 
       // Coba lagi: konfirmasi muncul lagi lalu kirim ulang → berhasil.
       await tester.tap(find.text('Coba lagi'));
-      await tester.pumpAndSettle();
+      // MapsPage punya timer latar; pakai pump berdurasi seperti test peta lain.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Kirim panggilan darurat?'), findsOneWidget);
       await tester.tap(find.text('Kirim SOS'));
       await tester.pump();
@@ -192,7 +195,8 @@ void main() {
       expect(find.text('Zara Anselma · Rombongan A'), findsOneWidget);
       expect(find.textContaining('lokasi tidak tersedia'), findsOneWidget);
       expect(find.text('Nadia Putri · Rombongan B'), findsOneWidget);
-      expect(find.textContaining('Selesai'), findsOneWidget);
+      // Chip filter status 'Selesai' + subtitle baris 'Baru saja · Selesai'.
+      expect(find.textContaining('Selesai'), findsWidgets);
 
       // Buka laporan pertama: rincian & aksi Tangani (belum ditanggapi).
       await tester.tap(find.text('Zara Anselma · Rombongan A'));
@@ -296,8 +300,8 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: Scaffold(body: HomepageJemaah(api: api))));
       await tester.pumpAndSettle();
 
-      expect(find.text('Tanya Asisten'), findsOneWidget);
-      await tester.tap(find.text('Tanya Asisten'));
+      expect(find.byType(MascotLauncher), findsOneWidget);
+      await tester.tap(find.byType(MascotLauncher));
       await tester.pumpAndSettle();
 
       expect(find.byType(AssistantPanel), findsOneWidget);

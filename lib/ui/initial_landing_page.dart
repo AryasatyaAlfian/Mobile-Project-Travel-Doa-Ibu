@@ -19,10 +19,14 @@ class InitialLandingPage extends StatefulWidget {
     required this.onStart,
     this.api,
     this.onAuthenticated,
+    this.onExploreAsGuest,
   });
 
   /// Dipanggil saat pengguna melanjutkan tanpa autentikasi langsung.
   final VoidCallback onStart;
+
+  /// Mode tamu: "Jelajahi tanpa akun". Bila null, tautan tidak ditampilkan.
+  final VoidCallback? onExploreAsGuest;
 
   /// Dipanggil setelah login berhasil (opsional, fallback ke [onStart]).
   final VoidCallback? onAuthenticated;
@@ -48,7 +52,7 @@ class _InitialLandingPageState extends State<InitialLandingPage> {
   @override
   void initState() {
     super.initState();
-    _packagesFuture = widget.api?.packages();
+    _packagesFuture = widget.api?.fetchAllPackages();
   }
 
   PageRouteBuilder<void> _createRoute(Widget page) {
@@ -262,6 +266,15 @@ class _InitialLandingPageState extends State<InitialLandingPage> {
           child: _buildRegisterLine(),
         ),
 
+        // Mode tamu — tipografi & warna sama dengan baris "Daftar" di atasnya.
+        if (widget.onExploreAsGuest != null)
+          Positioned(
+            left: 0,
+            top: 846,
+            width: _designWidth,
+            child: _buildGuestLine(),
+          ),
+
         // Test bridge transparan untuk pengujian otomatis
         Positioned(left: 0, top: 0, child: _buildInvisibleTestBridge()),
       ],
@@ -397,6 +410,32 @@ class _InitialLandingPageState extends State<InitialLandingPage> {
           ),
         ),
       ],
+    );
+  }
+
+  /// "Jelajahi tanpa akun" — masuk ke beranda sebagai tamu (fitur khusus akun tetap terkunci).
+  Widget _buildGuestLine() {
+    final base = GoogleFonts.poppins(
+      fontSize: 11,
+      fontWeight: FontWeight.w600,
+      color: _ink,
+      decoration: TextDecoration.underline,
+      decorationColor: _ink,
+    );
+
+    return Center(
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          key: const ValueKey('explore_as_guest'),
+          onTap: widget.onExploreAsGuest,
+          behavior: HitTestBehavior.opaque,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Text('Jelajahi tanpa akun', style: base),
+          ),
+        ),
+      ),
     );
   }
 

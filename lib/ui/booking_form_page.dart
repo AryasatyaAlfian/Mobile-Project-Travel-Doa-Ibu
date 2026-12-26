@@ -1,12 +1,9 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
 import '../core/smooth_page_route.dart';
 import '../main.dart';
 import '../models/models.dart';
-import '../models/ticket_order.dart';
-import '../services/ticket_service.dart';
 import '../services/travel_api.dart';
 
 class BookingFormPage extends StatefulWidget {
@@ -44,19 +41,15 @@ class _BookingFormPageState extends State<BookingFormPage> {
   // Step 2 State
   DepartureGroupItem? _selectedGroup;
   DateTime? _preferredDate;
-  String _selectedRoom = 'Quad';
-  double _roomPrice = 35000000.0;
+  String? _selectedRoom;
+  double _roomPrice = 0.0;
   int _adultCount = 2;
   int _childCount = 0;
 
   late final List<Map<String, dynamic>> _roomOptions;
 
-  // Step 3 (Pembayaran) State
-  bool _isDpSelected = false; // false = Bayar Lunas, true = Bayar DP
-  int _selectedPaymentMethod = 0; // 0: VA, 1: QRIS, 2: Card
-  Timer? _countdownTimer;
-  int _remainingSeconds = 1800; // 30 Menit
-  late final DateTime _expireTime;
+  // Payment preference saved with the booking; payment itself happens later.
+  bool _isDpSelected = false;
 
   bool _isSubmitting = false;
   String? _inlineError;
@@ -64,44 +57,37 @@ class _BookingFormPageState extends State<BookingFormPage> {
   @override
   void initState() {
     super.initState();
-    _expireTime = DateTime.now().add(const Duration(minutes: 30));
 
-    // Dynamic Room Options sesuai starting_price / pricing paket
-    final basePrice = widget.package.startingPrice ?? 35000000.0;
-    double quadPrice = basePrice;
-    double triplePrice = basePrice >= 15000000 ? basePrice + 2500000 : (basePrice * 1.1).roundToDouble();
-    double doublePrice = basePrice >= 15000000 ? basePrice + 5500000 : (basePrice * 1.25).roundToDouble();
-
+    // Dynamic Room Options HANYA dari pricing backend
     final pricing = widget.package.pricing;
-    if (pricing != null) {
-      if (pricing['quad'] is num) quadPrice = (pricing['quad'] as num).toDouble();
-      if (pricing['triple'] is num) triplePrice = (pricing['triple'] as num).toDouble();
-      if (pricing['double'] is num) doublePrice = (pricing['double'] as num).toDouble();
+    final List<Map<String, dynamic>> options = [];
+    if (pricing != null && pricing.isNotEmpty) {
+      for (final entry in pricing.entries) {
+        if (entry.value is num && (entry.value as num) > 0) {
+          final rawKey = entry.key.toLowerCase().trim();
+          final String displayName = rawKey == 'quad'
+              ? 'Quad'
+              : (rawKey == 'triple'
+                  ? 'Triple'
+                  : (rawKey == 'double' ? 'Double' : entry.key));
+          final double price = (entry.value as num).toDouble();
+          final String capacity = rawKey == 'quad'
+              ? '4 org / kamar'
+              : (rawKey == 'triple'
+                  ? '3 org / kamar'
+                  : (rawKey == 'double' ? '2 org / kamar' : ''));
+          options.add({
+            'key': entry.key,
+            'name': displayName,
+            'label': displayName,
+            'capacity': capacity,
+            'price': price,
+            'formatted': 'Rp ${_formatPriceCompact(price)}',
+          });
+        }
+      }
     }
-
-    _roomOptions = [
-      {
-        'name': 'Quad',
-        'label': 'Quad',
-        'capacity': '4 org / kamar',
-        'price': quadPrice,
-        'formatted': 'Rp ${_formatPriceCompact(quadPrice)}',
-      },
-      {
-        'name': 'Triple',
-        'label': 'Triple',
-        'capacity': '3 org / kamar',
-        'price': triplePrice,
-        'formatted': 'Rp ${_formatPriceCompact(triplePrice)}',
-      },
-      {
-        'name': 'Double',
-        'label': 'Double',
-        'capacity': '2 org / kamar',
-        'price': doublePrice,
-        'formatted': 'Rp ${_formatPriceCompact(doublePrice)}',
-      },
-    ];
+    _roomOptions = options;
 
     // Auto-fill dari user login jika tersedia
     final user = TravelApi.currentUser;
@@ -113,24 +99,29 @@ class _BookingFormPageState extends State<BookingFormPage> {
       }
     }
 
-    // Inisialisasi room & group
-    if (widget.initialRoomType != null) {
-      _selectedRoom = widget.initialRoomType!;
-    }
-    if (widget.initialRoomPrice != null) {
-      _roomPrice = widget.initialRoomPrice!;
+    // Inisialisasi room & price
+    if (_roomOptions.isNotEmpty) {
+      if (widget.initialRoomType != null) {
+        final match = _roomOptions.firstWhere(
+          (o) => o['name'] == widget.initialRoomType || o['key'] == widget.initialRoomType,
+          orElse: () => _roomOptions.first,
+        );
+        _selectedRoom = match['name'] as String;
+        _roomPrice = (match['price'] as num).toDouble();
+      } else {
+        _selectedRoom = _roomOptions.first['name'] as String;
+        _roomPrice = (_roomOptions.first['price'] as num).toDouble();
+      }
     } else {
-      final match = _roomOptions.firstWhere(
-        (o) => o['name'] == _selectedRoom,
-        orElse: () => _roomOptions.first,
-      );
-      _roomPrice = (match['price'] as num).toDouble();
+      _selectedRoom = null;
+      _roomPrice = widget.package.startingPrice ?? 0.0;
     }
 
     if (widget.initialSelectedGroup != null) {
       _selectedGroup = widget.initialSelectedGroup;
     } else if (widget.package.departureGroups.isNotEmpty) {
-      final firstOpen = widget.package.departureGroups.indexWhere((g) => !g.isFull);
+      final firstOpen = widget.package.departureGroups.indexWhere((g) => !g.isFull,
+      );
       _selectedGroup = firstOpen != -1
           ? widget.package.departureGroups[firstOpen]
           : widget.package.departureGroups.first;
@@ -141,7 +132,6 @@ class _BookingFormPageState extends State<BookingFormPage> {
 
   @override
   void dispose() {
-    _countdownTimer?.cancel();
     _nameController.dispose();
     _nikController.dispose();
     _passportController.dispose();
@@ -149,55 +139,6 @@ class _BookingFormPageState extends State<BookingFormPage> {
     _emailController.dispose();
     _cityController.dispose();
     super.dispose();
-  }
-
-  void _startTimer() {
-    _countdownTimer?.cancel();
-    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted) {
-        timer.cancel();
-        return;
-      }
-      if (_remainingSeconds <= 1) {
-        timer.cancel();
-        setState(() => _remainingSeconds = 0);
-        _showExpiredDialog();
-      } else {
-        setState(() => _remainingSeconds--);
-      }
-    });
-  }
-
-  void _showExpiredDialog() {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Text('Waktu Pembayaran Habis', style: TextStyle(fontWeight: FontWeight.bold)),
-          content: const Text(
-            'Batas waktu 30 menit telah berakhir. Silakan lakukan pemesanan ulang.',
-            style: TextStyle(fontSize: 13),
-          ),
-          actions: [
-            ElevatedButton(
-              onPressed: () {
-                Navigator.pop(context); // Dialog
-                Navigator.pop(context); // Booking Page
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFECC485),
-                foregroundColor: const Color(0xFF1F1F1F),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              child: const Text('Kembali ke Detail'),
-            ),
-          ],
-        );
-      },
-    );
   }
 
   int get _totalParticipants => _adultCount + _childCount;
@@ -214,9 +155,6 @@ class _BookingFormPageState extends State<BookingFormPage> {
       _inlineError = null;
       _currentStep = step;
     });
-    if (step == 3 && _countdownTimer == null) {
-      _startTimer();
-    }
   }
 
   void _onStep1Next() {
@@ -242,7 +180,8 @@ class _BookingFormPageState extends State<BookingFormPage> {
     _whatsappController.text = wa;
 
     if (!RegExp(r'^08[0-9]{8,11}$').hasMatch(wa)) {
-      setState(() => _inlineError = 'Format WhatsApp tidak valid (contoh: 08123456789).');
+      setState(() => _inlineError = 'Format WhatsApp tidak valid (contoh: 08123456789).',
+      );
       return;
     }
 
@@ -260,13 +199,15 @@ class _BookingFormPageState extends State<BookingFormPage> {
       return;
     }
     if (_selectedGroup != null && _selectedGroup!.isFull) {
-      setState(() => _inlineError = 'Jadwal rombongan yang dipilih sudah penuh.');
+      setState(() => _inlineError = 'Jadwal rombongan yang dipilih sudah penuh.',
+      );
       return;
     }
     if (_selectedGroup != null &&
         _selectedGroup!.remainingQuota != null &&
         _totalParticipants > _selectedGroup!.remainingQuota!) {
-      setState(() => _inlineError = 'Sisa kuota hanya ${_selectedGroup!.remainingQuota} peserta.');
+      setState(() => _inlineError = 'Sisa kuota hanya ${_selectedGroup!.remainingQuota} peserta.',
+      );
       return;
     }
     if (_totalParticipants < 1) {
@@ -277,22 +218,24 @@ class _BookingFormPageState extends State<BookingFormPage> {
     _goToStep(3);
   }
 
-  Future<void> _processPayment() async {
+  Future<void> _submitBooking() async {
     setState(() {
       _isSubmitting = true;
       _inlineError = null;
     });
 
     try {
-      final specialNotes = 'Tipe Kamar: $_selectedRoom. NIK: ${_nikController.text.trim()}, '
+      final roomText = _selectedRoom != null ? 'Tipe Kamar: $_selectedRoom. ' : '';
+      final specialNotes = '$roomText'
+          'NIK: ${_nikController.text.trim()}, '
           'Paspor: ${_passportController.text.trim()}, '
-          'Tgl Lahir: ${_birthDate != null ? "${_birthDate!.day}/${_birthDate!.month}/${_birthDate!.year}" : "-"}, '
-          'Opsi Bayar: ${_isDpSelected ? "Bayar DP" : "Lunas"}.';
+          'Tgl Lahir: ${_birthDate != null ? "${_birthDate!.day}/${_birthDate!.month}/${_birthDate!.year}" : "-"}.';
 
       final request = BookingRequest(
         packageCategoryId: widget.package.category?.id ?? 1,
         packageId: widget.package.id,
         departureGroupId: _selectedGroup?.id,
+        roomType: _selectedRoom,
         customerName: _nameController.text.trim(),
         customerWhatsapp: _whatsappController.text.trim(),
         customerEmail: _emailController.text.trim(),
@@ -301,34 +244,25 @@ class _BookingFormPageState extends State<BookingFormPage> {
         preferredDate: _selectedGroup == null ? _preferredDate : null,
         specialRequests: specialNotes,
         contactPreference: 'whatsapp',
+        paymentType: _isDpSelected ? 'dp' : 'full',
       );
 
-      final message = await widget.api.submitBooking(request);
-
-      // Tambahkan tiket ke TicketService persisten dengan rincian penerbangan riil
-      final date = _selectedGroup?.departureDate ?? _preferredDate;
-      final departureDateStr = date != null
-          ? '${date.day} ${_monthName(date.month)} ${date.year}'
-          : 'Jadwal Segera Dikonfirmasi';
-
-      final newTicket = await TicketService.instance.addBookingTicket(
-        packageName: widget.package.name,
-        customerName: _nameController.text.trim(),
-        imageUrl: widget.package.image,
-        airline: widget.package.airline,
-        departureSchedule: departureDateStr,
-        status: 'confirmed',
-      );
+      final result = await widget.api.submitBooking(request);
+      final booking = result['data'] as Map<String, dynamic>;
+      final bookingCode = booking['booking_code'] as String?;
 
       if (!mounted) return;
-      _countdownTimer?.cancel();
-      _showSuccessDialog(message, newTicket);
+      _showSuccessDialog(result['message'] as String, bookingCode);
     } on ApiException catch (e) {
       if (!mounted) return;
       var err = e.message;
       if (e.errors.isNotEmpty) {
-        final firstList = e.errors.values.first;
-        if (firstList.isNotEmpty) err = firstList.first;
+        if (e.errors.containsKey('room_type') && e.errors['room_type']!.isNotEmpty) {
+          err = e.errors['room_type']!.first;
+        } else {
+          final firstList = e.errors.values.first;
+          if (firstList.isNotEmpty) err = firstList.first;
+        }
       }
       setState(() => _inlineError = err);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -346,14 +280,16 @@ class _BookingFormPageState extends State<BookingFormPage> {
     }
   }
 
-  void _showSuccessDialog(String message, TicketOrder newTicket) {
+  void _showSuccessDialog(String message, String? bookingCode) {
+    final canOpenOrders = widget.api.client.token?.isNotEmpty == true;
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (context) {
         return AlertDialog(
           backgroundColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20),
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -363,7 +299,8 @@ class _BookingFormPageState extends State<BookingFormPage> {
                   color: Color(0xFFECC485),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.check, size: 36, color: Color(0xFF1F1F1F)),
+                child: const Icon(Icons.check, size: 36, color: Color(0xFF1F1F1F),
+                ),
               ),
               const SizedBox(height: 18),
               const Text(
@@ -378,29 +315,51 @@ class _BookingFormPageState extends State<BookingFormPage> {
               Text(
                 message,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Color(0xFF555B60), fontSize: 13, height: 1.4),
+                style: const TextStyle(color: Color(0xFF555B60), fontSize: 13, height: 1.4,
+                ),
               ),
+              if (bookingCode != null && bookingCode.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'Kode pemesanan: $bookingCode',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Color(0xFF1F1F1F),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
               const SizedBox(height: 24),
               ElevatedButton(
                 onPressed: () {
+                  if (canOpenOrders) {
                   Navigator.of(context).pushAndRemoveUntil(
                     SmoothPageRoute(
                       page: MainScreen(
                         api: widget.api,
-                        initialIndex: 1, // Tab Tiket
-                        initialTicketId: newTicket.id,
+                        initialIndex: 1,
+                          initialTicketId: bookingCode,
                       ),
                     ),
                     (route) => false,
                   );
+                  } else {
+                    Navigator.of(context).pop();
+                    Navigator.of(context).pop();
+                  }
                 },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFECC485),
                   foregroundColor: const Color(0xFF1F1F1F),
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12,
+                  ),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
-                child: const Text('Lihat Tiket Saya', style: TextStyle(fontWeight: FontWeight.bold)),
+                child: Text(
+                  canOpenOrders ? 'Lihat Pesanan Saya' : 'Selesai', style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
               ),
             ],
           ),
@@ -444,7 +403,8 @@ class _BookingFormPageState extends State<BookingFormPage> {
             if (_inlineError != null)
               Container(
                 margin: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xFFFDE8E8),
                   borderRadius: BorderRadius.circular(12),
@@ -452,12 +412,14 @@ class _BookingFormPageState extends State<BookingFormPage> {
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.error_outline, size: 18, color: Color(0xFFEF4444)),
+                    const Icon(Icons.error_outline, size: 18, color: Color(0xFFEF4444),
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         _inlineError!,
-                        style: const TextStyle(fontSize: 12, color: Color(0xFF991B1B)),
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF991B1B),
+                        ),
                       ),
                     ),
                   ],
@@ -629,7 +591,8 @@ class _BookingFormPageState extends State<BookingFormPage> {
           children: [
             const Text(
               'Tanggal Lahir *',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F),
+              ),
             ),
             const SizedBox(height: 8),
             InkWell(
@@ -660,7 +623,8 @@ class _BookingFormPageState extends State<BookingFormPage> {
               },
               borderRadius: BorderRadius.circular(16),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(16),
@@ -668,7 +632,8 @@ class _BookingFormPageState extends State<BookingFormPage> {
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.calendar_today_outlined, size: 20, color: Color(0xFF72787D)),
+                    const Icon(Icons.calendar_today_outlined, size: 20, color: Color(0xFF72787D),
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
@@ -681,7 +646,8 @@ class _BookingFormPageState extends State<BookingFormPage> {
                         ),
                       ),
                     ),
-                    const Icon(Icons.keyboard_arrow_down, color: Color(0xFF72787D)),
+                    const Icon(Icons.keyboard_arrow_down, color: Color(0xFF72787D),
+                    ),
                   ],
                 ),
               ),
@@ -726,7 +692,8 @@ class _BookingFormPageState extends State<BookingFormPage> {
             foregroundColor: const Color(0xFF1F1F1F),
             elevation: 0,
             padding: const EdgeInsets.symmetric(vertical: 16),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(100)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(100),
+            ),
           ),
           child: const Text(
             'Lanjut ke Detail Pesanan',
@@ -789,11 +756,17 @@ class _BookingFormPageState extends State<BookingFormPage> {
                         color: Color(0xFF1F1F1F),
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${widget.package.duration ?? "15 Hari"} · ${widget.package.airline ?? "Saudia Airlines"}',
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF72787D)),
-                    ),
+                    if (widget.package.duration != null || widget.package.airline != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        [
+                          if (widget.package.duration != null && widget.package.duration!.isNotEmpty) widget.package.duration!,
+                          if (widget.package.airline != null && widget.package.airline!.isNotEmpty) widget.package.airline!,
+                        ].join(' · '),
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF72787D),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -819,13 +792,15 @@ class _BookingFormPageState extends State<BookingFormPage> {
           children: [
             const Text(
               'Jadwal Keberangkatan',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F),
+              ),
             ),
             GestureDetector(
               onTap: () {},
               child: const Text(
                 'Lihat Kalender',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFB57F26)),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFB57F26),
+                ),
               ),
             ),
           ],
@@ -835,73 +810,115 @@ class _BookingFormPageState extends State<BookingFormPage> {
         const SizedBox(height: 20),
 
         // Tipe Kamar
-        const Text(
-          'Tipe Kamar',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: _roomOptions.map((opt) {
-            final isSelected = _selectedRoom == opt['name'];
-            return Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: InkWell(
-                  onTap: () {
-                    setState(() {
-                      _selectedRoom = opt['name'] as String;
-                      _roomPrice = (opt['price'] as num).toDouble();
-                    });
-                  },
-                  borderRadius: BorderRadius.circular(16),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-                    decoration: BoxDecoration(
-                      color: isSelected ? const Color(0xFFFFF7EB) : Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: isSelected ? const Color(0xFFE8B972) : const Color(0xFFE2E8F0),
-                        width: isSelected ? 1.5 : 1.0,
+        if (_roomOptions.isNotEmpty) ...[
+          const Text(
+            'Tipe Kamar',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: _roomOptions.map((opt) {
+              final isSelected = _selectedRoom == opt['name'] || _selectedRoom == opt['key'];
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: InkWell(
+                    onTap: () {
+                      setState(() {
+                        _selectedRoom = opt['name'] as String;
+                        _roomPrice = (opt['price'] as num).toDouble();
+                      });
+                    },
+                    borderRadius: BorderRadius.circular(16),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8,
                       ),
-                    ),
-                    child: Column(
-                      children: [
-                        Text(
-                          opt['label'] as String,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                            color: isSelected ? const Color(0xFF1F1F1F) : const Color(0xFF4A4A4A),
+                      decoration: BoxDecoration(
+                        color: isSelected ? const Color(0xFFFFF7EB) : Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: isSelected ? const Color(0xFFE8B972) : const Color(0xFFE2E8F0),
+                          width: isSelected ? 1.5 : 1.0,
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          Text(
+                            opt['label'] as String,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                              color: isSelected ? const Color(0xFF1F1F1F) : const Color(0xFF4A4A4A),
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          opt['formatted'] as String,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFFB57F26),
+                          const SizedBox(height: 4),
+                          Text(
+                            opt['formatted'] as String,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFFB57F26),
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          opt['capacity'] as String,
-                          style: const TextStyle(fontSize: 10, color: Color(0xFF72787D)),
-                        ),
-                      ],
+                          if ((opt['capacity'] as String).isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              opt['capacity'] as String,
+                              style: const TextStyle(fontSize: 10, color: Color(0xFF72787D),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            );
-          }).toList(),
-        ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 20),
+        ] else ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Harga Paket', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F),
+                      ),
+                    ),
+                    SizedBox(height: 2),
+                    Text('Sesuai program paket', style: TextStyle(fontSize: 11, color: Color(0xFF72787D)),
+                    ),
+                  ],
+                ),
+                Text(
+                  widget.package.startingPrice != null
+                      ? widget.package.formattedPrice
+                      : 'Hubungi Kami',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFFB57F26),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+        ],
         const SizedBox(height: 20),
 
         // Jumlah Jemaah
         const Text(
           'Jumlah Jemaah',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F),
+          ),
         ),
         const SizedBox(height: 10),
         Container(
@@ -922,11 +939,13 @@ class _BookingFormPageState extends State<BookingFormPage> {
                     children: [
                       Text(
                         'Dewasa',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F),
+                        ),
                       ),
                       Text(
                         'Usia 12 tahun ke atas',
-                        style: TextStyle(fontSize: 11, color: Color(0xFF72787D)),
+                        style: TextStyle(fontSize: 11, color: Color(0xFF72787D),
+                        ),
                       ),
                     ],
                   ),
@@ -950,11 +969,13 @@ class _BookingFormPageState extends State<BookingFormPage> {
                     children: [
                       Text(
                         'Anak',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F),
+                        ),
                       ),
                       Text(
                         'Usia 2 – 11 tahun',
-                        style: TextStyle(fontSize: 11, color: Color(0xFF72787D)),
+                        style: TextStyle(fontSize: 11, color: Color(0xFF72787D),
+                        ),
                       ),
                     ],
                   ),
@@ -973,7 +994,8 @@ class _BookingFormPageState extends State<BookingFormPage> {
         // Rincian Harga Card
         const Text(
           'Rincian Harga',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F),
+          ),
         ),
         const SizedBox(height: 10),
         Container(
@@ -989,12 +1011,14 @@ class _BookingFormPageState extends State<BookingFormPage> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Paket $_selectedRoom × $_totalParticipants jemaah',
-                    style: const TextStyle(fontSize: 13, color: Color(0xFF555B60)),
+                    'Paket ${_selectedRoom != null ? "$_selectedRoom " : ""}× $_totalParticipants jemaah',
+                    style: const TextStyle(fontSize: 13, color: Color(0xFF555B60),
+                    ),
                   ),
                   Text(
                     'Rp ${_formatRupiah(subtotal)}',
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1F1F1F)),
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF1F1F1F),
+                    ),
                   ),
                 ],
               ),
@@ -1007,11 +1031,13 @@ class _BookingFormPageState extends State<BookingFormPage> {
                 children: [
                   const Text(
                     'Total Pembayaran',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F),
+                    ),
                   ),
                   Text(
                     'Rp ${_formatRupiah(subtotal)}',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF1F1F1F)),
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF1F1F1F),
+                    ),
                   ),
                 ],
               ),
@@ -1026,7 +1052,8 @@ class _BookingFormPageState extends State<BookingFormPage> {
             foregroundColor: const Color(0xFF1F1F1F),
             elevation: 0,
             padding: const EdgeInsets.symmetric(vertical: 16),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(100)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(100),
+            ),
           ),
           child: const Text(
             'Lanjut ke Konfirmasi Pesanan',
@@ -1040,61 +1067,181 @@ class _BookingFormPageState extends State<BookingFormPage> {
   Widget _buildStep2ScheduleOptions() {
     final groups = widget.package.departureGroups;
     if (groups.isNotEmpty) {
-      return Row(
-        children: groups.take(3).map((grp) {
-          final isSelected = _selectedGroup?.id == grp.id;
-          final isFull = grp.isFull;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: groups.take(3).map((grp) {
+              final isSelected = _selectedGroup?.id == grp.id;
+              final isFull = grp.isFull;
 
-          final dateStr = grp.departureDate != null
-              ? '${grp.departureDate!.day} ${_monthName(grp.departureDate!.month)} ${grp.departureDate!.year}'
-              : grp.name;
+              final dateStr = grp.departureDate != null
+                  ? '${grp.departureDate!.day} ${_monthName(grp.departureDate!.month)} ${grp.departureDate!.year}'
+                  : grp.name;
 
-          return Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: InkWell(
-                onTap: isFull ? null : () => setState(() => _selectedGroup = grp),
-                borderRadius: BorderRadius.circular(16),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-                  decoration: BoxDecoration(
-                    color: isFull
-                        ? const Color(0xFFF1F1F1)
-                        : (isSelected ? const Color(0xFFFFF7EB) : Colors.white),
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: InkWell(
+                    onTap: isFull ? null : () => setState(() => _selectedGroup = grp),
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: isFull
-                          ? const Color(0xFFE0E0E0)
-                          : (isSelected ? const Color(0xFFE8B972) : const Color(0xFFE2E8F0)),
-                      width: isSelected ? 1.5 : 1.0,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isFull
+                            ? const Color(0xFFF1F1F1)
+                            : (isSelected ? const Color(0xFFFFF7EB) : Colors.white),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: isFull
+                              ? const Color(0xFFE0E0E0)
+                              : (isSelected ? const Color(0xFFE8B972) : const Color(0xFFE2E8F0)),
+                          width: isSelected ? 1.5 : 1.0,
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          Text(
+                            dateStr,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: isFull ? const Color(0xFFA0A6AC) : const Color(0xFF1F1F1F),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            isFull
+                                ? 'Penuh'
+                                : (grp.remainingQuota != null
+                                    ? 'Sisa ${grp.remainingQuota} kursi'
+                                    : 'Tersedia'),
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: isFull ? const Color(0xFFEF4444) : const Color(0xFF10B981),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  child: Column(
-                    children: [
-                      Text(
-                        dateStr,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: isFull ? const Color(0xFFA0A6AC) : const Color(0xFF1F1F1F),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        isFull ? 'Penuh' : 'Sisa ${grp.remainingQuota ?? 10} kursi',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: isFull ? const Color(0xFFEF4444) : const Color(0xFF10B981),
-                        ),
-                      ),
-                    ],
-                  ),
                 ),
+              );
+            }).toList(),
+          ),
+          if (_selectedGroup != null &&
+              (_selectedGroup!.airlines.isNotEmpty || _selectedGroup!.hotels.isNotEmpty)) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_selectedGroup!.airlines.isNotEmpty) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              const Icon(Icons.flight_takeoff_rounded, size: 16, color: Color(0xFF1E40AF),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _selectedGroup!.airlines.join(', '),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF1F1F1F),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _selectedGroup!.airlinesConfirmed
+                                ? const Color(0xFFDCFCE7)
+                                : const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            _selectedGroup!.airlinesConfirmed ? 'Sudah pasti' : 'Rencana (atau setaraf)',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: _selectedGroup!.airlinesConfirmed
+                                  ? const Color(0xFF15803D)
+                                  : const Color(0xFFB45309),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_selectedGroup!.hotels.isNotEmpty) const Divider(height: 14),
+                  ],
+                  if (_selectedGroup!.hotels.isNotEmpty) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              const Icon(Icons.apartment_rounded, size: 16, color: Color(0xFFB57F26),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _selectedGroup!.hotels.map((h) => h.text).join(' · '),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF1F1F1F),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _selectedGroup!.hotelsConfirmed
+                                ? const Color(0xFFDCFCE7)
+                                : const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            _selectedGroup!.hotelsConfirmed ? 'Sudah pasti' : 'Rencana (atau setaraf)',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: _selectedGroup!.hotelsConfirmed
+                                  ? const Color(0xFF15803D)
+                                  : const Color(0xFFB45309),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
               ),
             ),
-          );
-        }).toList(),
+          ],
+        ],
       );
     }
 
@@ -1121,18 +1268,21 @@ class _BookingFormPageState extends State<BookingFormPage> {
         ),
         child: Row(
           children: [
-            const Icon(Icons.calendar_today_outlined, size: 20, color: Color(0xFF72787D)),
+            const Icon(Icons.calendar_today_outlined, size: 20, color: Color(0xFF72787D),
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Rencana tanggal (dikonfirmasi admin)', style: TextStyle(fontSize: 11, color: Color(0xFF72787D))),
+                  const Text('Rencana tanggal (dikonfirmasi admin)', style: TextStyle(fontSize: 11, color: Color(0xFF72787D)),
+                  ),
                   Text(
                     _preferredDate != null
                         ? '${_preferredDate!.day}/${_preferredDate!.month}/${_preferredDate!.year}'
                         : 'Pilih Tanggal',
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F),
+                    ),
                   ),
                 ],
               ),
@@ -1161,14 +1311,16 @@ class _BookingFormPageState extends State<BookingFormPage> {
               shape: BoxShape.circle,
               color: value > minValue ? const Color(0xFFECC485) : const Color(0xFFF1F5F9),
             ),
-            child: Icon(Icons.remove, size: 16, color: value > minValue ? const Color(0xFF1F1F1F) : const Color(0xFF94A3B8)),
+            child: Icon(Icons.remove, size: 16, color: value > minValue ? const Color(0xFF1F1F1F) : const Color(0xFF94A3B8),
+            ),
           ),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14),
           child: Text(
             '$value',
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F),
+            ),
           ),
         ),
         GestureDetector(
@@ -1187,64 +1339,20 @@ class _BookingFormPageState extends State<BookingFormPage> {
     );
   }
 
-  // ---- STEP 3 (PEMBAYARAN - STEP 4 DI DESAIN FIGMA) ----
+  // ---- STEP 3 (KONFIRMASI PEMESANAN) ----
   Widget _buildStep3Pembayaran() {
-    final minutes = (_remainingSeconds ~/ 60).toString().padLeft(2, '0');
-    final seconds = (_remainingSeconds % 60).toString().padLeft(2, '0');
-    final progress = _remainingSeconds / 1800.0;
-    final expireHour = _expireTime.hour.toString().padLeft(2, '0');
-    final expireMin = _expireTime.minute.toString().padLeft(2, '0');
-
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
       children: [
-        // Circular Countdown Timer
-        Center(
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              SizedBox(
-                width: 140,
-                height: 140,
-                child: CircularProgressIndicator(
-                  value: progress,
-                  strokeWidth: 6,
-                  backgroundColor: const Color(0xFFF1F5F9),
-                  valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFECC485)),
-                ),
-              ),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'Sisa Waktu',
-                    style: TextStyle(fontSize: 11, color: Color(0xFF72787D)),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '$minutes:$seconds',
-                    style: const TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
-                      color: Color(0xFF1F1F1F),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Bayar sebelum $expireHour.$expireMin WIB',
-                    style: const TextStyle(fontSize: 10, color: Color(0xFF72787D)),
-                  ),
-                ],
-              ),
-            ],
+        const Text(
+          'Ringkasan Pemesanan',
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F),
           ),
         ),
-        const SizedBox(height: 24),
-
-        // Tagihan Anda Card with Segmented Switch
+        const SizedBox(height: 10),
         const Text(
-          'Tagihan Anda',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
+          'Permintaan pemesanan akan dikirim ke tim Doa Ibu untuk dikonfirmasi. Pembayaran belum dilakukan pada langkah ini.',
+          style: TextStyle(fontSize: 12, height: 1.5, color: Color(0xFF72787D)),
         ),
         const SizedBox(height: 10),
         Container(
@@ -1265,7 +1373,7 @@ class _BookingFormPageState extends State<BookingFormPage> {
                 ),
               ),
               const SizedBox(height: 14),
-              // Segmented Switcher DP vs Lunas
+              // Simpan pilihan pembayaran pada permintaan; belum menagih.
               Container(
                 padding: const EdgeInsets.all(4),
                 decoration: BoxDecoration(
@@ -1324,31 +1432,19 @@ class _BookingFormPageState extends State<BookingFormPage> {
         ),
         const SizedBox(height: 20),
 
-        // Metode Pembayaran Options
-        const Text(
-          'Metode Pembayaran',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF7EB),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE8B972)),
+          ),
+          child: const Text(
+            'Setelah admin mengonfirmasi pesanan, pilihan pembayaran yang tersedia akan muncul di detail pesanan. Tidak ada pembayaran atau batas waktu palsu pada tahap ini.',
+          style: TextStyle(fontSize: 12,
+              height: 1.5, color: Color(0xFF4A3B22),
         ),
-        const SizedBox(height: 10),
-        _buildPaymentMethodOption(
-          index: 0,
-          title: 'Virtual Account',
-          subtitle: 'BSI, BCA, Mandiri, BRI',
-          icon: Icons.account_balance_outlined,
-        ),
-        const SizedBox(height: 10),
-        _buildPaymentMethodOption(
-          index: 1,
-          title: 'QRIS',
-          subtitle: 'GoPay, OVO, DANA, m-banking',
-          icon: Icons.qr_code_2_rounded,
-        ),
-        const SizedBox(height: 10),
-        _buildPaymentMethodOption(
-          index: 2,
-          title: 'Kartu Kredit / Debit',
-          subtitle: 'Visa, Mastercard',
-          icon: Icons.credit_card_outlined,
+          ),
         ),
         const SizedBox(height: 28),
 
@@ -1362,7 +1458,8 @@ class _BookingFormPageState extends State<BookingFormPage> {
                     context: context,
                     builder: (context) => AlertDialog(
                       title: const Text('Batalkan Pesanan?'),
-                      content: const Text('Data pemesanan yang telah diisi tidak akan disimpan.'),
+                      content: const Text('Data pemesanan yang telah diisi tidak akan disimpan.',
+                      ),
                       actions: [
                         TextButton(
                           onPressed: () => Navigator.pop(context),
@@ -1373,7 +1470,8 @@ class _BookingFormPageState extends State<BookingFormPage> {
                             Navigator.pop(context); // Dialog
                             Navigator.pop(context); // Form
                           },
-                          child: const Text('Ya, Batalkan', style: TextStyle(color: Colors.red)),
+                          child: const Text('Ya, Batalkan', style: TextStyle(color: Colors.red),
+                          ),
                         ),
                       ],
                     ),
@@ -1383,91 +1481,40 @@ class _BookingFormPageState extends State<BookingFormPage> {
                   foregroundColor: const Color(0xFF1F1F1F),
                   side: const BorderSide(color: Color(0xFFECC485)),
                   padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(100)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(100),
+                  ),
                 ),
-                child: const Text('Batalkan', style: TextStyle(fontWeight: FontWeight.bold)),
+                child: const Text('Batalkan', style: TextStyle(fontWeight: FontWeight.bold),
+                ),
               ),
             ),
             const SizedBox(width: 14),
             Expanded(
               child: ElevatedButton(
-                onPressed: _isSubmitting ? null : _processPayment,
+                onPressed: _isSubmitting ? null : _submitBooking,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFECC485),
                   foregroundColor: const Color(0xFF1F1F1F),
                   elevation: 0,
                   padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(100)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(100),
+                  ),
                 ),
                 child: _isSubmitting
                   ? const SizedBox(
                       width: 20,
                       height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF1F1F1F)),
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF1F1F1F),
+                        ),
                     )
-                  : const Text('Bayar Sekarang', style: TextStyle(fontWeight: FontWeight.w800)),
+                  : const Text(
+                        'Kirim Permintaan', style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
               ),
             ),
           ],
         ),
       ],
-    );
-  }
-
-  Widget _buildPaymentMethodOption({
-    required int index,
-    required String title,
-    required String subtitle,
-    required IconData icon,
-  }) {
-    final isSelected = _selectedPaymentMethod == index;
-    return InkWell(
-      onTap: () => setState(() => _selectedPaymentMethod = index),
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFFFF7EB) : Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: isSelected ? const Color(0xFFE8B972) : const Color(0xFFE2E8F0),
-            width: isSelected ? 1.5 : 1.0,
-          ),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFBF8F3),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(icon, size: 22, color: const Color(0xFFB57F26)),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F1F1F)),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF72787D)),
-                  ),
-                ],
-              ),
-            ),
-            Icon(
-              isSelected ? Icons.radio_button_checked : Icons.radio_button_off,
-              color: isSelected ? const Color(0xFFB57F26) : const Color(0xFFA0A6AC),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -1500,14 +1547,16 @@ class _BookingFormPageState extends State<BookingFormPage> {
             prefixIcon: Icon(icon, color: const Color(0xFF72787D), size: 20),
             filled: true,
             fillColor: Colors.white,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14,
+            ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(16),
               borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(16),
-              borderSide: const BorderSide(color: Color(0xFFE8B972), width: 1.5),
+              borderSide: const BorderSide(color: Color(0xFFE8B972), width: 1.5,
+              ),
             ),
           ),
         ),
@@ -1543,7 +1592,8 @@ class _BookingFormPageState extends State<BookingFormPage> {
   }
 
   String _monthName(int month) {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+    ];
     return (month >= 1 && month <= 12) ? months[month - 1] : '';
   }
 }

@@ -123,4 +123,261 @@ void main() {
     expect(urls.single.queryParameters['per_page'], '20');
     expect(urls.single.queryParameters['status'], 'received');
   });
+
+  group('kebijakan resume SOS', () {
+    SosIntent intentAt(DateTime createdAt) => SosIntent(
+          key: 'sos-policy-key',
+          payload: const {'location_unavailable_reason': 'unavailable'},
+          userId: 7,
+          createdAt: createdAt,
+        );
+
+    test('intent tidak ada / masih segar / basi diklasifikasikan benar', () {
+      const policy = SosPendingPolicy();
+      final now = DateTime.utc(2026, 12, 14, 12, 0);
+      expect(policy.decide(null, now: now), SosPendingDecision.none);
+      expect(
+        policy.decide(intentAt(now.subtract(const Duration(minutes: 14))),
+            now: now),
+        SosPendingDecision.needsConfirmation,
+      );
+      expect(
+        policy.decide(intentAt(now.subtract(const Duration(minutes: 16))),
+            now: now),
+        SosPendingDecision.stale,
+      );
+      expect(
+        policy.decide(
+            intentAt(now.add(const Duration(minutes: 5))), // jam mundur
+            now: now),
+        SosPendingDecision.needsConfirmation,
+      );
+    });
+
+    test('resumePending tanpa konfirmasi tidak mengirim; intent basi ditolak',
+        () async {
+      final storage = MemoryStorage();
+      var requests = 0;
+      final api = _api((_) async {
+        requests++;
+        return _ok();
+      });
+      final store = SosIntentStore(storage);
+      final old = intentAt(DateTime.now().toUtc().subtract(
+        const Duration(minutes: 30),
+      ));
+      store.save(old);
+      final sender = SosSender(api, store: store);
+
+      final unconfirmed = await sender.resumePending(7);
+      expect(unconfirmed!.status, SosSendStatus.requiresConfirmation);
+      expect(unconfirmed.isSuccess, isFalse);
+      expect(requests, 0);
+
+      final out = await sender.resumePending(7, userConfirmed: true);
+      expect(out!.status, SosSendStatus.expired);
+      expect(out.isSuccess, isFalse);
+      expect(requests, 0);
+      expect(store.load(7), isNotNull); // UI yang memutuskan membuang
+    });
+
+    test('menekan SOS dengan intent basi membuat laporan baru (key & GPS baru)',
+        () async {
+      final storage = MemoryStorage();
+      final keys = <String>[];
+      final bodies = <String>[];
+      var attempt = 0;
+      final api = _api((req) async {
+        keys.add(req.headers['Idempotency-Key'] ?? '');
+        bodies.add(req.body);
+        attempt++;
+        if (attempt == 1) throw Exception('offline');
+        return _ok();
+      });
+      final store = SosIntentStore(storage);
+      final sender = SosSender(api, store: store);
+
+      await sender.send(
+        userId: 7,
+        message: 'SOS lama',
+        latitude: -6.2,
+        longitude: 106.8,
+      );
+      final pending = store.load(7)!;
+      store.save(SosIntent(
+        key: pending.key,
+        payload: pending.payload,
+        userId: pending.userId,
+        createdAt:
+            DateTime.now().toUtc().subtract(const Duration(minutes: 20)),
+      ));
+
+      final out = await sender.send(
+        userId: 7,
+        message: 'SOS baru',
+        latitude: -6.9,
+        longitude: 107.9,
+      );
+      expect(out.isSuccess, isTrue);
+      expect(keys.length, 2);
+      expect(keys[0], isNot(keys[1]));
+      expect(bodies[1], contains('SOS baru'));
+      expect(bodies[1], contains('-6.9'));
+      expect(store.load(7), isNull);
+    });
+
+    test('pendingFor dan discardPending terikat ke user', () async {
+      final storage = MemoryStorage();
+      final store = SosIntentStore(storage);
+      final sender = SosSender(
+        _api((_) async => _ok()),
+        store: store,
+      );
+      store.save(intentAt(DateTime.now().toUtc()));
+      expect(sender.pendingFor(7), isNotNull);
+      expect(sender.pendingFor(8), isNull);
+      sender.discardPending(7);
+      expect(sender.pendingFor(7), isNull);
+    });
+  });
+
+  test('GPS tidak tersedia: alasan dikirim dan payload retry identik', () async {
+    final storage = MemoryStorage();
+    final bodies = <String>[];
+    var attempt = 0;
+    final api = _api((req) async {
+      bodies.add(req.body);
+      attempt++;
+      if (attempt == 1) throw Exception('offline');
+      return _ok();
+    });
+    final sender = SosSender(api, store: SosIntentStore(storage));
+    final first = await sender.send(
+      userId: 3,
+      message: 'Tolong',
+      unavailableReason: 'gps_disabled',
+    );
+    expect(first.isSuccess, isFalse);
+    final second = await sender.send(
+      userId: 3,
+      message: 'Pesan berubah tidak boleh dipakai',
+      unavailableReason: 'permission_denied',
+    );
+    expect(second.isSuccess, isTrue);
+    expect(bodies.length, 2);
+    expect(bodies[0], bodies[1]);
+    final payload = jsonDecode(bodies[0]) as Map<String, dynamic>;
+    expect(payload['location_unavailable_reason'], 'gps_disabled');
+    expect(payload.containsKey('location'), isFalse);
+  });
+
+  test('waktu fix dan akurasi GPS ikut terkirim serta stabil saat retry',
+      () async {
+    final storage = MemoryStorage();
+    final bodies = <String>[];
+    var attempt = 0;
+    final api = _api((req) async {
+      bodies.add(req.body);
+      attempt++;
+      if (attempt == 1) throw Exception('offline');
+      return _ok();
+    });
+    final fixAt = DateTime.utc(2026, 12, 14, 10, 30);
+    final sender = SosSender(api, store: SosIntentStore(storage));
+
+    await sender.send(
+      userId: 3,
+      message: 'x',
+      latitude: -6.2,
+      longitude: 106.8,
+      accuracyM: 12.5,
+      locationRecordedAt: fixAt,
+    );
+    await sender.send(userId: 3, message: 'y', latitude: 1, longitude: 2);
+
+    expect(bodies[0], bodies[1]);
+    final payload = jsonDecode(bodies[0]) as Map<String, dynamic>;
+    final location = payload['location'] as Map<String, dynamic>;
+    expect(location['recorded_at'], fixAt.toIso8601String());
+    expect(location['accuracy_m'], 12.5);
+  });
+
+  test('401 menyimpan intent, 403 menghapus intent role yang tidak berhak',
+      () async {
+    final storage = MemoryStorage();
+
+    final unauthorized = SosSender(
+      _api((_) async => http.Response('{"message":"Unauthenticated."}', 401,
+          headers: {'content-type': 'application/json'})),
+      store: SosIntentStore(storage),
+    );
+    final out401 = await unauthorized.send(
+      userId: 9,
+      message: 'x',
+      latitude: 1,
+      longitude: 2,
+    );
+    expect(out401.isSuccess, isFalse);
+    expect(SosIntentStore(storage).load(9), isNotNull);
+
+    final forbidden = SosSender(
+      _api((_) async => http.Response('{"message":"Forbidden"}', 403,
+          headers: {'content-type': 'application/json'})),
+      store: SosIntentStore(storage),
+    );
+    final out403 = await forbidden.send(
+      userId: 10,
+      message: 'x',
+      latitude: 1,
+      longitude: 2,
+    );
+    expect(out403.status, SosSendStatus.failed);
+    expect(out403.message, contains('tidak berhak'));
+    expect(SosIntentStore(storage).load(10), isNull);
+  });
+
+  test('respons 200 dengan replayed=true dilaporkan sebagai replay', () async {
+    final storage = MemoryStorage();
+    final api = _api((_) async => http.Response(
+          jsonEncode({
+            'data': {'id': 11, 'status': 'acknowledged'},
+            'replayed': true,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        ));
+    final sender = SosSender(api, store: SosIntentStore(storage));
+    final out =
+        await sender.send(userId: 3, message: 'x', latitude: 1, longitude: 2);
+    expect(out.status, SosSendStatus.replayed);
+    expect(out.isSuccess, isTrue);
+    expect(SosIntentStore(storage).load(3), isNull);
+  });
+
+  test('409 mempertahankan intent; retry berikutnya memakai key yang sama',
+      () async {
+    final storage = MemoryStorage();
+    final keys = <String>[];
+    var conflict = true;
+    final api = _api((req) async {
+      keys.add(req.headers['Idempotency-Key'] ?? '');
+      if (conflict) {
+        return http.Response('{"message":"conflict"}', 409,
+            headers: {'content-type': 'application/json'});
+      }
+      return _ok();
+    });
+    final sender = SosSender(api, store: SosIntentStore(storage));
+    final first =
+        await sender.send(userId: 3, message: 'x', latitude: 1, longitude: 2);
+    expect(first.status, SosSendStatus.conflict);
+    expect(SosIntentStore(storage).load(3), isNotNull);
+
+    conflict = false;
+    final second =
+        await sender.send(userId: 3, message: 'y', latitude: 9, longitude: 9);
+    expect(second.isSuccess, isTrue);
+    expect(keys.length, 2);
+    expect(keys[0], keys[1]);
+  });
 }

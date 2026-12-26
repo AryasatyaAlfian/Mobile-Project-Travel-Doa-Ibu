@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/api_client.dart';
 import '../../models/admin_tracking_models.dart';
+import '../../services/sos_intent.dart';
 import '../../services/travel_api.dart';
 
 String sosStatusLabel(String status) {
@@ -30,19 +31,57 @@ String sosStatusExplanation(String status) {
   }
 }
 
+/// Ikon yang membedakan "baru diterima server" dari "sudah ditanggapi" dan
+/// "selesai". Jangan memakai satu ikon merah untuk ketiga keadaan.
+IconData sosStatusIcon(String status) {
+  switch (status) {
+    case 'received':
+      return Icons.mark_email_unread_outlined;
+    case 'acknowledged':
+      return Icons.support_agent;
+    case 'resolved':
+      return Icons.check_circle;
+    default:
+      return Icons.help_outline;
+  }
+}
+
+Color sosStatusColor(String status) {
+  switch (status) {
+    case 'received':
+      return const Color(0xFFB45309); // amber tua: belum ditanggapi
+    case 'acknowledged':
+      return const Color(0xFF1D4ED8); // biru: sedang ditangani
+    case 'resolved':
+      return const Color(0xFF15803D); // hijau: selesai
+    default:
+      return const Color(0xFF64748B);
+  }
+}
+
 /// Daftar laporan SOS untuk petugas/admin. Server yang menyaring menurut role;
 /// kegagalan request TIDAK berubah menjadi daftar kosong.
 class SosListPage extends StatefulWidget {
-  const SosListPage({super.key, required this.api, this.title = 'Laporan SOS'});
+  const SosListPage({
+    super.key,
+    required this.api,
+    this.title = 'Laporan SOS',
+    this.initialStatusFilter,
+  });
 
   final TravelApi api;
   final String title;
+
+  /// Filter awal (mis. `received`). Null berarti semua status.
+  final String? initialStatusFilter;
 
   @override
   State<SosListPage> createState() => _SosListPageState();
 }
 
 class _SosListPageState extends State<SosListPage> {
+  static const int _perPage = 20;
+
   bool _loading = true;
   String? _error;
   List<AdminSosAlert> _reports = const [];
@@ -50,14 +89,18 @@ class _SosListPageState extends State<SosListPage> {
   bool _hasMore = true;
   bool _loadingMore = false;
   String? _pageError;
+  String? _statusFilter;
+  int _requestSeq = 0;
 
   @override
   void initState() {
     super.initState();
+    _statusFilter = widget.initialStatusFilter;
     _load();
   }
 
   Future<void> _load({bool reset = true}) async {
+    final seq = ++_requestSeq;
     setState(() {
       if (reset) {
         _loading = true;
@@ -71,8 +114,12 @@ class _SosListPageState extends State<SosListPage> {
       }
     });
     try {
-      final raw = await widget.api.getSosReportsStrict(page: reset ? 1 : _page + 1, perPage: 20);
-      if (!mounted) return;
+      final raw = await widget.api.getSosReportsStrict(
+        status: _statusFilter,
+        page: reset ? 1 : _page + 1,
+        perPage: _perPage,
+      );
+      if (!mounted || seq != _requestSeq) return;
       final incoming = raw.map((e) => AdminSosAlert.fromJson(e)).toList();
       setState(() {
         if (reset) {
@@ -80,15 +127,18 @@ class _SosListPageState extends State<SosListPage> {
           _page = 1;
         } else {
           final ids = _reports.map((r) => r.id).toSet();
-          _reports = [..._reports, ...incoming.where((r) => !ids.contains(r.id))];
+          _reports = [
+            ..._reports,
+            ...incoming.where((r) => !ids.contains(r.id)),
+          ];
           _page = _page + 1;
         }
-        _hasMore = incoming.length >= 20;
+        _hasMore = incoming.length >= _perPage;
         _loading = false;
         _loadingMore = false;
       });
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _requestSeq) return;
       final msg = e.statusCode == 401 || e.statusCode == 403
           ? 'Anda tidak punya akses ke laporan SOS ini.'
           : 'Laporan SOS gagal dimuat (${e.statusCode ?? 'jaringan'}).';
@@ -102,7 +152,7 @@ class _SosListPageState extends State<SosListPage> {
         }
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || seq != _requestSeq) return;
       setState(() {
         if (reset) {
           _loading = false;
@@ -115,11 +165,51 @@ class _SosListPageState extends State<SosListPage> {
     }
   }
 
+  void _setFilter(String? status) {
+    if (_statusFilter == status) return;
+    setState(() => _statusFilter = status);
+    // Filter baru selalu mulai dari halaman 1 dan tidak boleh mencampur hasil
+    // filter lama dengan halaman berikutnya.
+    _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
-      body: _buildBody(),
+      body: Column(
+        children: [
+          _buildFilterBar(),
+          Expanded(child: _buildBody()),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilterBar() {
+    const filters = <(String?, String)>[
+      (null, 'Semua'),
+      ('received', 'Diterima'),
+      ('acknowledged', 'Ditanggapi'),
+      ('resolved', 'Selesai'),
+    ];
+    return SizedBox(
+      height: 52,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        children: [
+          for (final (value, label) in filters)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                label: Text(label),
+                selected: _statusFilter == value,
+                onSelected: (_) => _setFilter(value),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -143,7 +233,13 @@ class _SosListPageState extends State<SosListPage> {
       );
     }
     if (_reports.isEmpty) {
-      return const Center(child: Text('Belum ada laporan SOS.'));
+      return Center(
+        child: Text(
+          _statusFilter == null
+              ? 'Belum ada laporan SOS.'
+              : 'Tidak ada laporan SOS dengan status ini.',
+        ),
+      );
     }
     return RefreshIndicator(
       onRefresh: _load,
@@ -174,8 +270,8 @@ class _SosListPageState extends State<SosListPage> {
           final r = _reports[i];
           return ListTile(
             leading: Icon(
-              r.status == 'resolved' ? Icons.check_circle : Icons.sos,
-              color: r.status == 'resolved' ? Colors.green : Colors.red,
+              sosStatusIcon(r.status),
+              color: sosStatusColor(r.status),
             ),
             title: Text('${r.jemaahName} · ${r.groupName}'),
             subtitle: Text(
@@ -266,7 +362,7 @@ class _SosHandlingSheetState extends State<_SosHandlingSheet> {
         _busy = false;
         _conflict = e.statusCode == 409;
         _error = e.statusCode == 409
-            ? 'Laporan sudah diubah petugas lain. Data akan dimuat ulang.'
+            ? 'Laporan sudah diubah petugas lain. Muat ulang untuk melihat status terbaru.'
             : e.statusCode == 401 || e.statusCode == 403
                 ? 'Anda tidak berhak mengubah laporan ini.'
                 : 'Perubahan gagal disimpan (${e.statusCode ?? 'jaringan'}).';
@@ -345,10 +441,18 @@ class _SosHandlingSheetState extends State<_SosHandlingSheet> {
 /// Tombol aksi cepat di dalam popup SOS petugas. Hanya status yang di-ACK
 /// server yang ditampilkan berubah; 409 menampilkan konflik.
 class SosHandlingActions extends StatefulWidget {
-  const SosHandlingActions({super.key, required this.api, required this.report});
+  const SosHandlingActions({
+    super.key,
+    required this.api,
+    required this.report,
+    this.onConflict,
+  });
 
   final TravelApi api;
   final AdminSosAlert report;
+
+  /// Dipanggil saat server menjawab 409 agar pemanggil memuat ulang data.
+  final VoidCallback? onConflict;
 
   @override
   State<SosHandlingActions> createState() => _SosHandlingActionsState();
@@ -398,6 +502,7 @@ class _SosHandlingActionsState extends State<SosHandlingActions> {
                 ? 'Anda tidak berhak mengubah laporan ini.'
                 : 'Gagal menyimpan (${e.statusCode ?? 'jaringan'}).';
       });
+      if (e.statusCode == 409) widget.onConflict?.call();
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -434,6 +539,121 @@ class _SosHandlingActionsState extends State<SosHandlingActions> {
           Text(_error!, style: const TextStyle(color: Colors.red, fontSize: 12)),
         ],
       ],
+    );
+  }
+}
+
+/// Umur laporan SOS yang belum terkonfirmasi, dalam bahasa manusia.
+String sosIntentAgeLabel(SosIntent intent, {DateTime? now}) {
+  final age = (now ?? DateTime.now()).toUtc().difference(intent.createdAt.toUtc());
+  if (age.isNegative || age.inMinutes < 1) return 'kurang dari 1 menit lalu';
+  if (age.inMinutes < 60) return '${age.inMinutes} menit lalu';
+  if (age.inHours < 24) return '${age.inHours} jam lalu';
+  return '${age.inDays} hari lalu';
+}
+
+/// Tampilkan konfirmasi sebelum intent SOS lama dikirim ulang.
+///
+/// Hasil: `true` = pengguna memilih kirim ulang, `false` = pilih Abaikan,
+/// `null` = sheet ditutup tanpa memilih (intent dibiarkan, bukan dikirim).
+Future<bool?> confirmResumeSos(
+  BuildContext context,
+  SosIntent intent, {
+  DateTime? now,
+}) {
+  return showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    isDismissible: false,
+    enableDrag: false,
+    builder: (_) => SosResumeConfirmationSheet(intent: intent, now: now),
+  );
+}
+
+/// Sheet konfirmasi eksplisit: tidak ada pengiriman SOS lama tanpa tap
+/// "Kirim ulang SOS" dari pengguna.
+class SosResumeConfirmationSheet extends StatelessWidget {
+  const SosResumeConfirmationSheet({
+    super.key,
+    required this.intent,
+    this.now,
+  });
+
+  final SosIntent intent;
+  final DateTime? now;
+
+  bool get _hasLocation {
+    final location = intent.payload['location'];
+    return location is Map &&
+        location['latitude'] is num &&
+        location['longitude'] is num;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reason = intent.payload['location_unavailable_reason'];
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.warning_amber_rounded, color: Color(0xFFB3261E)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'SOS belum terkonfirmasi terkirim',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Ada laporan SOS yang dibuat ${sosIntentAgeLabel(intent, now: now)} '
+              'dan belum dipastikan diterima server. Laporan TIDAK dikirim '
+              'otomatis.',
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _hasLocation
+                  ? 'Lokasi GPS tercatat saat SOS dibuat.'
+                  : 'Lokasi tidak tersedia saat SOS dibuat'
+                      '${reason is String && reason.isNotEmpty ? ' ($reason)' : ''}.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Kirim ulang hanya jika keadaan darurat masih berlangsung. '
+              'Jika sudah aman, pilih Abaikan.',
+            ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('Abaikan'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFFB3261E),
+                    ),
+                    child: const Text('Kirim ulang SOS'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

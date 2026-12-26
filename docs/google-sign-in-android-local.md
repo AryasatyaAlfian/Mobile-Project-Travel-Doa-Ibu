@@ -1,5 +1,12 @@
 # Login dan Registrasi Google Asli — Android Lokal
 
+> **CATATAN (14 Des 2026): dokumen ini sudah usang.** Isinya merujuk project Google
+> Cloud lain (`405719934940-…`) dan path mesin lama (`C:/TubesProtein/…`). Konfigurasi
+> yang berlaku sekarang memakai Web client `782459815456-lh9l70kc3eqoblskg4gc67c6t6kg27dt`
+> dan Android client `Travel Doa Ibu - Android (debug laptop)` dengan SHA-1
+> `00:5F:F2:…:B4`. Untuk penyebab kegagalan login Google dan perbaikannya, lihat
+> `docs/google-login-rca-signing.md`.
+
 ## Status pekerjaan yang benar-benar terverifikasi
 
 - APK baru berhasil dibangun dan dipasang ke emulator `emulator-5554` tanpa menghapus data aplikasi.

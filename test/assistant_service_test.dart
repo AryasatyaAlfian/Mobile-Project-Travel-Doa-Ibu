@@ -16,10 +16,10 @@ import 'package:mobile_project_doa_ibu/ui/assistant/assistant_controller.dart';
 ApiClient _clientWith(Future<http.Response> Function(http.Request) handler) =>
     ApiClient(httpClient: MockClient(handler), baseUrl: 'https://staging.test/api/v1');
 
-http.Response _json(Map<String, dynamic> body, [int code = 200]) => http.Response(
+http.Response _json(Map<String, dynamic> body, [int code = 200, Map<String, String>? headers]) => http.Response(
       jsonEncode(body),
       code,
-      headers: {'content-type': 'application/json'},
+      headers: {'content-type': 'application/json', ...?headers},
     );
 
 /// TravelApi butuh ApiClient; stub tipis supaya tes tidak menyentuh storage.
@@ -81,6 +81,38 @@ void main() {
       expect(r.canEscalate, isTrue);
     });
 
+    test('escalation berupa objek kontak (kontrak backend nyata) diterima', () async {
+      final api = AssistantApi(_clientWith((_) async => _json({
+            'data': {
+              'status': 'unknown',
+              'message': 'Silakan hubungi muthawwif.',
+              'escalation': {
+                'available': true,
+                'muthawwif': {'name': 'Ust. Ahmad'},
+                'whatsapp': {'url': 'https://wa.me/6281234567890'},
+                'group_whatsapp_url': null,
+              },
+            }
+          })));
+      final r = await api.ask('Hotel?');
+      expect(r.status, AssistantStatus.unknown);
+      expect(r.escalation, isTrue);
+      expect(r.canEscalate, isTrue);
+    });
+
+    test('objek escalation tidak membuka eskalasi saat status answered', () async {
+      final api = AssistantApi(_clientWith((_) async => _json({
+            'data': {
+              'status': 'answered',
+              'answer': 'Jawaban resmi.',
+              'escalation': {'available': true, 'reason': null},
+            }
+          })));
+      final r = await api.ask('Manasik?');
+      expect(r.hasAnswer, isTrue);
+      expect(r.canEscalate, isFalse);
+    });
+
     test('503 menjadi unavailable (tidak melempar)', () async {
       final api = AssistantApi(_clientWith((_) async => _json({
             'message': 'Layanan AI sedang sibuk.'
@@ -91,14 +123,125 @@ void main() {
       expect(r.canEscalate, isTrue);
     });
 
-    test('422 tetap melempar ApiException', () async {
+    test('503 berbadan HTML tetap unavailable dengan pesan fallback', () async {
+      final api = AssistantApi(_clientWith(
+        (_) async => http.Response('<html>bad gateway</html>', 503),
+      ));
+      final r = await api.ask('Apa itu ihram?');
+      expect(r.status, AssistantStatus.unavailable);
+      expect(r.message, AssistantReply.unavailableFallback.message);
+      expect(r.canEscalate, isTrue);
+    });
+
+    test('payload hanya berisi message — tanpa profil/dokumen/lokasi', () async {
+      late Map<String, dynamic> body;
+      late Uri called;
+      final api = AssistantApi(_clientWith((req) async {
+        called = req.url;
+        body = jsonDecode(req.body) as Map<String, dynamic>;
+        return _json({'data': {'status': 'answered', 'answer': 'ok'}});
+      }));
+      await api.ask('Apa itu ihram?');
+      expect(body.keys, ['message']);
+      expect(body['message'], 'Apa itu ihram?');
+      expect(called.query, isEmpty);
+    });
+
+    test('status tak dikenal tidak pernah membuka eskalasi', () async {
+      final api = AssistantApi(_clientWith((_) async => _json({
+            'data': {
+              'status': 'answered_v2',
+              'answer': 'Teks tidak boleh dianggap jawaban resmi.',
+              'escalation': true,
+            }
+          })));
+      final r = await api.ask('Apa ini?');
+      expect(r.status, AssistantStatus.unavailable);
+      expect(r.statusRecognized, isFalse);
+      expect(r.hasAnswer, isFalse);
+      expect(r.canEscalate, isFalse);
+    });
+
+    test('status hilang + escalation true tetap tidak boleh eskalasi', () async {
+      final api = AssistantApi(_clientWith((_) async => _json({
+            'data': {'answer': 'x', 'escalation': true}
+          })));
+      final r = await api.ask('Apa ini?');
+      expect(r.status, AssistantStatus.unavailable);
+      expect(r.canEscalate, isFalse);
+    });
+
+    test('payload menyimpang dari kontrak tidak melempar', () async {
+      final api = AssistantApi(_clientWith((_) async => _json({
+            'data': {'status': 7, 'answer': 42, 'sources': 'bukan-list'}
+          })));
+      final r = await api.ask('Apa ini?');
+      expect(r.status, AssistantStatus.unavailable);
+      expect(r.hasAnswer, isFalse);
+      expect(r.sources, isEmpty);
+    });
+
+    test('401 menjadi pesan sesi berakhir, bukan jawaban', () async {
+      final api = AssistantApi(_clientWith((_) async => _json({
+            'message': 'Unauthenticated.'
+          }, 401)));
+      await expectLater(
+        () => api.ask('Halo'),
+        throwsA(isA<AssistantServiceException>()
+            .having((e) => e.statusCode, 'statusCode', 401)
+            .having((e) => e.message, 'message', contains('Sesi Anda berakhir'))),
+      );
+    });
+
+    test('403 menjadi pesan tanpa akses', () async {
+      final api = AssistantApi(_clientWith((_) async => _json({
+            'message': 'Forbidden'
+          }, 403)));
+      await expectLater(
+        () => api.ask('Halo'),
+        throwsA(isA<AssistantServiceException>()
+            .having((e) => e.message, 'message', contains('tidak memiliki akses'))),
+      );
+    });
+
+    test('422 memakai pesan validasi field message', () async {
       final api = AssistantApi(_clientWith((_) async => _json({
             'message': 'The message field is required.',
             'errors': {
-              'message': ['The message field is required.']
+              'message': ['Pertanyaan wajib diisi.']
             }
           }, 422)));
-      expect(() => api.ask('x'), throwsA(isA<ApiException>()));
+      await expectLater(
+        () => api.ask('x'),
+        throwsA(isA<AssistantServiceException>()
+            .having((e) => e.statusCode, 'statusCode', 422)
+            .having((e) => e.message, 'message', 'Pertanyaan wajib diisi.')),
+      );
+    });
+
+    test('429 memakai Retry-After tanpa membocorkan pesan server', () async {
+      final api = AssistantApi(_clientWith((_) async => _json({
+            'message': 'Too Many Requests'
+          }, 429, {'retry-after': '30'})));
+      await expectLater(
+        () => api.ask('Halo'),
+        throwsA(isA<AssistantServiceException>()
+            .having((e) => e.statusCode, 'statusCode', 429)
+            .having((e) => e.retryAfterSeconds, 'retryAfterSeconds', 30)
+            .having((e) => e.message, 'message', contains('30 detik'))),
+      );
+    });
+
+    test('timeout menjadi pesan koneksi, bukan jawaban', () async {
+      final api = AssistantApi(_clientWith((_) async => throw TimeoutException('x')));
+      await expectLater(
+        () => api.ask('Halo'),
+        throwsA(isA<AssistantServiceException>().having(
+          (e) => e.message,
+          'message',
+          contains('Periksa koneksi'),
+        )),
+      );
     });
 
     test('input kosong dan >1000 karakter tidak mengirim request', () async {
@@ -155,6 +298,17 @@ void main() {
       expect(c.state, AssistantChatState.error);
       expect(c.errorMessage, contains('coba lagi'));
     });
+
+    test('401 menjadi state error tanpa jawaban dan tanpa eskalasi', () async {
+      final api = AssistantApi(_clientWith((_) async => _json({
+            'message': 'Unauthenticated.'
+          }, 401)));
+      final c = AssistantController(api);
+      await c.ask('halo');
+      expect(c.state, AssistantChatState.error);
+      expect(c.errorMessage, contains('Sesi Anda berakhir'));
+      expect(c.reply, isNull);
+    });
   });
 
   group('SOS service contract', () {
@@ -210,8 +364,24 @@ void main() {
         available: true,
         whatsappUrl: 'https://evil.test/62812',
       );
+      const prefilled = MuthawwifContactInfo(
+        available: true,
+        whatsappUrl: 'https://wa.me/6281234567890?text=halo',
+      );
       expect(bad.hasUsableWhatsApp, isFalse);
       expect(worse.hasUsableWhatsApp, isFalse);
+      expect(prefilled.hasUsableWhatsApp, isFalse);
+    });
+
+    test('available false tetap tidak membuka URL yang dikirim', () {
+      const info = MuthawwifContactInfo(
+        available: false,
+        reason: 'no_contact',
+        whatsappUrl: 'https://wa.me/6281234567890',
+      );
+      expect(info.hasUsableWhatsApp, isFalse);
+      expect(info.whatsappUri, isNull);
+      expect(info.unavailableLabel, contains('belum mencantumkan'));
     });
 
     test('tidak available tetap tanpa nomor dan label jujur', () {
@@ -245,10 +415,48 @@ void main() {
       const info = MuthawwifContactInfo(
         available: true,
         whatsappUrl: 'https://wa.me/6281234567890',
+        groupWhatsappUrl: 'https://chat.whatsapp.com/abc',
       );
       expect(await service.openWhatsApp(info), isTrue);
       expect(opened!.scheme, 'https');
       expect(opened!.queryParameters.containsKey('text'), isFalse);
+      expect(opened!.toString(), isNot(info.groupWhatsappUrl));
+    });
+
+    test('fetch memakai endpoint akun + Bearer token, grup tetap terpisah', () async {
+      final client = _clientWith((req) async {
+        expect(req.method, 'GET');
+        expect(req.url.path, endsWith('/me/muthawwif/contact'));
+        expect(req.headers['Authorization'], 'Bearer qa-token');
+        return _json({
+          'data': {
+            'available': true,
+            'muthawwif': {'name': 'Ust. Ahmad'},
+            'whatsapp': {
+              'number': '6281234567890',
+              'url': 'https://wa.me/6281234567890',
+            },
+            'group_whatsapp_url': 'https://chat.whatsapp.com/abc',
+          }
+        });
+      })..token = 'qa-token';
+      addTearDown(() => client.token = null);
+
+      final info = await WhatsAppContactService(client).fetch();
+      expect(info.available, isTrue);
+      expect(info.muthawwifName, 'Ust. Ahmad');
+      expect(info.whatsappUri.toString(), 'https://wa.me/6281234567890');
+      expect(info.groupWhatsappUrl, 'https://chat.whatsapp.com/abc');
+    });
+
+    test('fetch meneruskan 401 sebagai ApiException (bukan kontak kosong)', () async {
+      final service = WhatsAppContactService(
+        _clientWith((_) async => _json({'message': 'Unauthenticated.'}, 401)),
+      );
+      await expectLater(
+        service.fetch(),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'statusCode', 401)),
+      );
     });
 
     test('opener gagal atau tidak tersedia mengembalikan false', () async {
@@ -258,6 +466,12 @@ void main() {
         whatsappUrl: 'https://wa.me/6281234567890',
       );
       expect(await service.openWhatsApp(info), isFalse);
+
+      final throwing = WhatsAppContactService(
+        _clientWith((_) async => _json({'data': {}})),
+        opener: (_) async => throw Exception('no app'),
+      );
+      expect(await throwing.openWhatsApp(info), isFalse);
     });
   });
 }

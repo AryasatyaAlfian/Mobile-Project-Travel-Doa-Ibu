@@ -56,6 +56,11 @@ class MapsCanvasView extends StatefulWidget {
 
 class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProviderStateMixin {
   late final MapController _mapController;
+
+  /// Peta sudah pernah dipusatkan ke posisi pengguna. Bila posisi baru tersedia
+  /// setelah peta tampil (GPS butuh beberapa detik), peta dipusatkan SATU kali;
+  /// setelah itu tidak ikut bergerak agar pengguna bebas menggeser peta.
+  bool _centeredOnUser = false;
   late final AnimationController _pulseController;
 
   // Mode Tile Provider (0: OpenStreetMap Standard, 1: CARTO Light)
@@ -163,6 +168,7 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
   void initState() {
     super.initState();
     _mapController = MapController();
+    _centeredOnUser = _userCoord != null;
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1800),
@@ -175,6 +181,18 @@ class _MapsCanvasViewState extends State<MapsCanvasView> with SingleTickerProvid
   @override
   void didUpdateWidget(covariant MapsCanvasView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final user = _userCoord;
+    if (!_centeredOnUser && user != null && !widget.showMuthawwif) {
+      _centeredOnUser = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        try {
+          _mapController.move(user, 16.5);
+        } catch (_) {
+          // Peta belum siap; tombol pusatkan tetap bisa dipakai.
+        }
+      });
+    }
     if (widget.peerMembers.isNotEmpty &&
         !identical(oldWidget.peerMembers, widget.peerMembers)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {

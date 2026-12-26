@@ -5,7 +5,9 @@ import 'package:google_fonts/google_fonts.dart';
 import '../models/models.dart';
 import '../services/travel_api.dart';
 import 'assistant/assistant_panel.dart';
+import 'assistant/mascot_launcher.dart';
 import 'package_detail_page.dart';
+import 'widgets/guest_gate.dart';
 
 /// Home page sesuai Figma "homepage" (lebar 402).
 /// Konten memakai koordinat Figma lalu di-scale mengikuti lebar layar
@@ -17,9 +19,13 @@ class HomepageJemaah extends StatefulWidget {
     this.onExplorePackages,
     this.onConsultation,
     this.onLogout,
+    this.isGuest = false,
   });
 
   final TravelApi api;
+
+  /// Mode tamu: sapaan umum & AI Assistant meminta login (layanan AI khusus akun).
+  final bool isGuest;
   final VoidCallback? onExplorePackages;
   final VoidCallback? onConsultation;
   final VoidCallback? onLogout;
@@ -48,6 +54,13 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
     'Internasional',
   ];
   static const List<double> _chipWidths = [64, 98, 98, 104];
+  static const List<String?> _defaultCategorySlugs = [
+    null,
+    'paket-umrah',
+    'wisata-domestik',
+    'wisata-internasional',
+  ];
+  List<String?> _categorySlugs = List<String?>.from(_defaultCategorySlugs);
 
   late Future<List<TravelPackage>> _packagesFuture;
   int _selectedCategory = 0;
@@ -55,8 +68,41 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
   @override
   void initState() {
     super.initState();
-    _packagesFuture = widget.api.allPackages();
+    _loadPackages();
+    _initCategories();
     _initUser();
+  }
+
+  void _loadPackages() {
+    final slug = _selectedCategory < _categorySlugs.length ? _categorySlugs[_selectedCategory] : null;
+    _packagesFuture = widget.api.allPackages(category: slug);
+  }
+
+  void _initCategories() {
+    widget.api.categories().then((cats) {
+      if (!mounted || cats.isEmpty) return;
+      String? umrahSlug;
+      String? domestikSlug;
+      String? internasionalSlug;
+      for (final c in cats) {
+        final lower = c.name.toLowerCase();
+        if (lower.contains('umrah') || lower.contains('haji')) {
+          umrahSlug = c.slug;
+        } else if (lower.contains('domestik')) {
+          domestikSlug = c.slug;
+        } else if (lower.contains('internasional')) {
+          internasionalSlug = c.slug;
+        }
+      }
+      setState(() {
+        _categorySlugs = [
+          null,
+          umrahSlug ?? 'paket-umrah',
+          domestikSlug ?? 'wisata-domestik',
+          internasionalSlug ?? 'wisata-internasional',
+        ];
+      });
+    }).catchError((_) => null);
   }
 
   void _initUser() {
@@ -70,7 +116,7 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
 
   Future<void> _refresh() async {
     setState(() {
-      _packagesFuture = widget.api.allPackages();
+      _loadPackages();
     });
     try {
       await _packagesFuture;
@@ -107,24 +153,33 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
 
   @override
   Widget build(BuildContext context) {
-    final userName = TravelApi.currentUser?.name ?? 'Jemaah';
+    final userName = widget.isGuest ? 'Tamu' : (TravelApi.currentUser?.name ?? 'Jemaah');
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.dark,
       child: Scaffold(
         backgroundColor: _bg,
         floatingActionButton: Padding(
-          padding: const EdgeInsets.only(bottom: 96),
-          child: FloatingActionButton.extended(
-            heroTag: 'assistant-launcher',
-          onPressed: () => showAssistantPanel(
-            context,
-            api: widget.api,
-            userName: TravelApi.currentUser?.name,
-            onViewPackages: widget.onExplorePackages,
-          ),
-            icon: const Icon(Icons.support_agent, size: 20),
-            label: const Text('Tanya Asisten'),
+          // 57 (navbar) + margin + jarak aman: maskot tidak menutup navbar.
+          padding: const EdgeInsets.only(bottom: 96, right: 4),
+          child: MascotLauncher(
+            onOpen: () async {
+              // Hanya mode tamu yang diminta masuk; AI di backend khusus akun.
+              final allowed = !widget.isGuest || await GuestGate.require(
+                context,
+                widget.api,
+                icon: Icons.smart_toy_outlined,
+                title: 'Masuk untuk bertanya ke Asisten AI',
+                message: 'Asisten AI Doa Ibu tersedia untuk pengguna yang sudah masuk atau mendaftar.',
+              );
+              if (!allowed || !context.mounted) return;
+              showAssistantPanel(
+                context,
+                api: widget.api,
+                userName: TravelApi.currentUser?.name,
+                onViewPackages: widget.onExplorePackages,
+              );
+            },
           ),
         ),
         body: FutureBuilder<List<TravelPackage>>(
@@ -328,7 +383,14 @@ class _HomepageJemaahState extends State<HomepageJemaah> {
     final bool selected = index == _selectedCategory;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => setState(() => _selectedCategory = index),
+      onTap: () {
+        if (_selectedCategory != index) {
+          setState(() {
+            _selectedCategory = index;
+            _loadPackages();
+          });
+        }
+      },
       child: Container(
         width: _chipWidths[index],
         height: 42,
