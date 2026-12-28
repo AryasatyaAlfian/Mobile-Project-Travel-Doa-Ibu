@@ -14,8 +14,10 @@ class NotificationService {
 
   /// Inisialisasi konfigurasi notifikasi untuk Android dan iOS.
   Future<void> initialize({void Function(String? payload)? onTapped}) async {
+    // Selalu diperbarui: setelah logout lalu login lagi, halaman pendengarnya baru
+    // sementara plugin sudah aktif.
+    if (onTapped != null) onNotificationTapped = onTapped;
     if (_initialized) return;
-    onNotificationTapped = onTapped;
 
     const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
     const darwinSettings = DarwinInitializationSettings(
@@ -36,9 +38,12 @@ class NotificationService {
         },
       );
       _initialized = true;
+      // Android 13+: tanpa izin ini notifikasi SOS tidak pernah muncul.
+      await _plugin
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+          ?.requestNotificationsPermission();
     } catch (_) {
       // Graceful fallback jika platform belum memiliki ikon bawaan saat testing
-      _initialized = false;
     }
   }
 

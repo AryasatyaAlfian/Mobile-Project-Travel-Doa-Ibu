@@ -149,6 +149,7 @@ class LocationTrackingService with WidgetsBindingObserver {
   int _retryAttempt = 0;
   DateTime? _lastAttempt;
   bool _observingLifecycle = false;
+  bool _observingSession = false;
   bool _highFrequency = false;
 
   bool _permissionGranted = false;
@@ -322,9 +323,22 @@ class LocationTrackingService with WidgetsBindingObserver {
   Future<void> start(TravelApi api, {bool userInitiated = false}) async {
     _api = api;
     _started = true;
+    _ensureSessionListener();
     _ensureServiceStatusListener();
     _ensureLifecycleObserver();
     await _acquire(userInitiated: userInitiated);
+  }
+
+  /// Pelacakan hanya untuk akun yang menyetujuinya: begitu akun keluar (logout
+  /// atau sesi ditolak server), GPS dan notifikasi "lokasi aktif" dihentikan.
+  void _ensureSessionListener() {
+    if (_observingSession) return;
+    TravelApi.userNotifier.addListener(_onSessionChanged);
+    _observingSession = true;
+  }
+
+  void _onSessionChanged() {
+    if (TravelApi.userNotifier.value == null) unawaited(stop());
   }
 
   void _ensureServiceStatusListener() {
@@ -530,8 +544,15 @@ class LocationTrackingService with WidgetsBindingObserver {
     _retryTimer?.cancel();
     _retryTimer = null;
     _pendingAcquire = false;
-    await _subscription?.cancel();
-    await _serviceSubscription?.cancel();
+    if (_observingSession) {
+      TravelApi.userNotifier.removeListener(_onSessionChanged);
+      _observingSession = false;
+    }
+    _lastAttempt = null;
+    // Dilepas dari field dulu: start() berikutnya boleh berjalan sebelum
+    // pembatalan stream lama selesai tanpa ikut terhapus.
+    final subscription = _subscription;
+    final serviceSubscription = _serviceSubscription;
     _subscription = null;
     _serviceSubscription = null;
     if (_observingLifecycle) {
@@ -539,6 +560,8 @@ class LocationTrackingService with WidgetsBindingObserver {
       _observingLifecycle = false;
     }
     state.value = LocationTrackingState.idle;
+    await subscription?.cancel();
+    await serviceSubscription?.cancel();
   }
 }
 
